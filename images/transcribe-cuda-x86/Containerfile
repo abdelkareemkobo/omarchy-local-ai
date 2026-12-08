@@ -1,0 +1,88 @@
+# transcribe.cpp (v0.6.0, with Cohere Transcribe 2.0 `cohere_v2` support),
+# built with CUDA for x86_64 discrete NVIDIA GPUs (Ampere, Ada Lovelace, Blackwell),
+# matching images/llamacpp-cuda-x86/Containerfile's CUDA 13.4.3 base and minimal
+# scratch rootfs layout.
+
+# CUDA 13.4.3, matching the 615+ driver's CUDA 13.4, on Ubuntu 24.04.
+ARG BUILD_BASE=docker.io/nvidia/cuda@sha256:5626a7d0ecafe3e7c115a452f6b05f20f214f8509346196a7835b205dc5b7fd9
+
+FROM ${BUILD_BASE} AS build
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends build-essential cmake ninja-build git ca-certificates curl busybox-static \
+ && rm -rf /var/lib/apt/lists/*
+
+# Pinned handy-computer/transcribe.cpp v0.6.0 (adds Cohere Transcribe 2.0 Nano & 2B).
+ARG BUILD=v0.6.0
+ARG COMMIT=fcdf11ce393741db1bf7a84c9d3b6d74c6684866
+RUN git init /src \
+ && git -C /src remote add origin https://github.com/handy-computer/transcribe.cpp \
+ && git -C /src fetch --depth 1 origin "$COMMIT" \
+ && git -C /src checkout --quiet FETCH_HEAD \
+ && git -C /src submodule update --init --recursive --depth 1
+
+# Compute capabilities 8.6 (Ampere), 8.9 (Ada Lovelace), 12.0 (Blackwell) + 12.0 PTX.
+ARG CUDA_ARCHITECTURES="86-real;89-real;120"
+RUN cmake -S /src -B /build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+      -DTRANSCRIBE_CUDA=ON -DGGML_CUDA=ON \
+      -DCMAKE_CUDA_ARCHITECTURES="$CUDA_ARCHITECTURES" \
+      -DCMAKE_CUDA_FLAGS="--compress-mode=size --concat" \
+      -DGGML_NATIVE=OFF \
+ && cmake --build /build -j"$(nproc)" --target transcribe-cli \
+ && install -Dm755 /build/bin/transcribe-cli /out/usr/bin/transcribe-cli \
+ && strip /out/usr/bin/transcribe-cli
+
+# Copy only the redistributable CUDA runtime libraries linked by transcribe-cli.
+RUN mkdir -p /cuda /licenses/nvidia \
+ && ldd /out/usr/bin/transcribe-cli | awk '/\/usr\/local\/cuda/ { print $3 }' \
+    | while read -r lib; do cp -L "$lib" /cuda/; done \
+ && cp -L /usr/local/cuda/lib64/libcublasLt.so.13 /cuda/ 2>/dev/null || true \
+ && chmod 0644 /cuda/* 2>/dev/null || true \
+ && touch -d @0 /cuda /cuda/* 2>/dev/null || true \
+ && for package in cuda-cudart-13-4 libcublas-13-4; do \
+      [ -f "/usr/share/doc/$package/copyright" ] && install -Dm644 "/usr/share/doc/$package/copyright" "/licenses/nvidia/$package" || true; \
+    done
+
+RUN cd /src \
+ && find . -maxdepth 3 -type f \( -iname 'LICENSE*' -o -iname 'COPYING*' -o -iname 'NOTICE*' \) -print \
+    | while read -r file; do install -Dm644 "$file" "/licenses/${file#./}"; done
+
+RUN set -eu \
+ && mkdir -p /rootfs/bin /rootfs/usr/bin /rootfs/usr/lib/x86_64-linux-gnu /rootfs/lib/x86_64-linux-gnu \
+             /rootfs/lib64 /rootfs/usr/local/lib /rootfs/etc/ld.so.conf.d /rootfs/tmp \
+ && chmod 1777 /rootfs/tmp \
+ && printf 'root:x:0:0:root:/root:/bin/sh\nnobody:x:65534:65534:Nobody:/:/bin/false\n' > /rootfs/etc/passwd \
+ && printf 'root:x:0:\nnogroup:x:65534:\n' > /rootfs/etc/group \
+ && printf '/usr/local/lib\n/lib/x86_64-linux-gnu\n/usr/lib/x86_64-linux-gnu\n/usr/lib\n' > /rootfs/etc/ld.so.conf \
+ && install -Dm755 /bin/busybox /rootfs/usr/bin/busybox \
+ && for cmd in sh grep ls env awk sed cat; do ln -s /usr/bin/busybox "/rootfs/usr/bin/$cmd"; done \
+ && ln -s /usr/bin/busybox /rootfs/bin/sh \
+ && ldd /out/usr/bin/transcribe-cli /usr/lib/x86_64-linux-gnu/libgomp.so.1 2>/dev/null \
+    | awk '/=> \// { print $3 } /^\t\// { print $1 }' \
+    | grep -v '^/usr/local/cuda' | grep -v '^/out/' | sort -u \
+    | while read -r lib; do \
+        real=$(readlink -f "$lib"); \
+        base=$(basename "$lib"); rbase=$(basename "$real"); \
+        case "$lib" in \
+          /lib64/*) cp -L "$real" "/rootfs/lib64/$base" ;; \
+          *) \
+            [ -e "/rootfs/lib/x86_64-linux-gnu/$rbase" ] || cp -a "$real" "/rootfs/lib/x86_64-linux-gnu/$rbase"; \
+            [ "$base" = "$rbase" ] || [ -L "/rootfs/lib/x86_64-linux-gnu/$base" ] || ln -s "$rbase" "/rootfs/lib/x86_64-linux-gnu/$base" ;; \
+        esac; \
+      done \
+ && cp -a /usr/lib/x86_64-linux-gnu/libgomp.so.1* /rootfs/lib/x86_64-linux-gnu/ \
+ && cp -a /rootfs /tmp-ld && cp -a /cuda/* /tmp-ld/usr/local/lib/ 2>/dev/null || true \
+ && ldconfig -r /tmp-ld \
+ && cp -a /tmp-ld/etc/ld.so.cache /rootfs/etc/ld.so.cache \
+ && rm -rf /tmp-ld \
+ && find /rootfs -exec touch -h -d @0 {} +
+
+FROM scratch
+COPY --from=build /cuda/ /usr/local/lib/
+COPY --from=build /rootfs/ /
+COPY --from=build /out/usr/bin/ /usr/bin/
+COPY --from=build /licenses /usr/share/licenses/transcribe.cpp
+ENV PATH=/usr/bin:/bin
+LABEL org.opencontainers.image.source="https://github.com/omacom/omarchy-local-ai"
+LABEL org.opencontainers.image.description="transcribe.cpp v0.6.0 (Cohere Transcribe 2.0) built with CUDA for x86_64 NVIDIA GPUs in omarchy-local-ai"
+LABEL org.opencontainers.image.licenses="MIT"
+ENTRYPOINT ["transcribe-cli"]
