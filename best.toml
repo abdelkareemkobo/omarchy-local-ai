@@ -334,6 +334,14 @@ vram_class = 16
 images = ["flux2-klein-4b-sdcpp-cuda-x86", "z-image-turbo-sdcpp-cuda-x86"]
 music = ["ace-step-1.5-turbo-acestep-cuda-x86"]
 
+# RTX 4080 SUPER with 32 GB of system RAM. FLUX.2 Klein took 1.91 s per image,
+# Z-Image Turbo with CPU offload 3.18 s, and ACE-Step 17.38 s for a 180 s song.
+[[class]]
+gpu = "nvidia-rtx4080-super"
+vram_class = 16
+images = ["flux2-klein-4b-sdcpp-cuda-x86", "z-image-turbo-sdcpp-cuda-x86"]
+music = ["ace-step-1.5-turbo-acestep-cuda-x86"]
+
 # English uses Parakeet and Kokoro on CPU. Danish uses Whisper Small INT8 and Supertonic 3 INT8.
 [[class]]
 gpu = "cpu"
