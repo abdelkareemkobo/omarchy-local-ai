@@ -2142,7 +2142,7 @@ racy = a.load_installing("racy")
 check("concurrent update_installing preserves distinct fields", racy.get("partials") == ["a.part"] and racy.get("pull_tmp") == "podman-pull-x", repr(racy))
 a.clear_installing("racy")
 
-# A new attempt replaces a failed setup's record rather than inheriting it.
+# A new attempt resets a failed setup's progress and error.
 a.begin_installing("retried", {"name": "Retried"})
 a.fail_installing("retried", "Download failed")
 check("a failed setup can be set up again", a.installing_idle("retried"))
@@ -2247,23 +2247,34 @@ with patch.object(a, "systemctl", return_value=SimpleNamespace(returncode=0, std
      patch.object(a, "write_unit_files"), patch.object(a, "refresh_list_cache"), patch.object(a, "write_status"):
   check("removing an interrupted setup dismisses it and reclaims its partial files",
         a.cmd_remove(["rebooted"]) == 0 and a.load_installing("rebooted") is None and not stale_part.exists())
-# Retrying an interrupted setup instead of dismissing starts fresh and keeps partial files to resume.
+# Retrying before status has refreshed resets progress but retains cleanup data.
 stale_part.write_bytes(b"half")
+old_pair = {"peer": "test-peer"}
+old_image = "example.invalid/old-image:test"
 a.begin_installing("rebooted", {"name": "Rebooted", "vendor": "qwen"})
-a.update_installing("rebooted", phase="downloading", done_bytes=4096, total_bytes=8192, partials=[stale_part.name])
+a.update_installing("rebooted", phase="downloading", done_bytes=4096, total_bytes=8192, partials=[stale_part.name], image=old_image, pair=old_pair)
 with patch.object(a, "boot_id", return_value="next-boot-uuid"), \
      patch.object(a, "known_models", return_value=[]), patch.object(a, "unit_props", return_value={}), \
      patch.object(a, "systemctl", return_value=SimpleNamespace(returncode=3, stdout="inactive\n")), \
      patch.object(a, "load_model", return_value=None), \
      patch.object(a.subprocess, "run", return_value=SimpleNamespace(returncode=0, stdout="", stderr="")) as rerun:
-  a.write_status(a.load_catalog(), profile, publish=False)
   check("a manual restart after reboot launches a fresh detached setup", a.detach_use("rebooted", SimpleNamespace(ctx=None, gpu=None, seed=None), {"name": "Rebooted"}) == 0 and rerun.called)
   restarted = a.load_installing("rebooted")
   check("restarted detached setup records current boot and launcher without old progress",
         restarted is not None and restarted["phase"] == "waiting" and restarted["done_bytes"] == 0 and restarted["boot_id"] == "next-boot-uuid" and restarted.get("launcher_pid") == os.getpid() and "pid" not in restarted and stale_part.exists(),
         repr(restarted))
-a.clear_installing("rebooted")
-stale_part.unlink(missing_ok=True)
+  # A retry can fail before it reaches artifact discovery and updates these fields.
+  a.fail_installing("rebooted", "Could not fetch artifact details")
+with patch.object(a, "systemctl", return_value=SimpleNamespace(returncode=0, stdout="")), \
+     patch.object(a, "load_model", return_value=None), patch.object(a, "write_status"), \
+     patch.object(a, "refresh_list_cache"), patch.object(a, "pair_remove") as remove_pair, \
+     patch.object(a, "_remove_files", return_value=(0, [])) as remove_files:
+  removed = a.cmd_remove(["rebooted"])
+  check("removing after an early retry failure still finds the original partial, image and peer",
+        removed == 0 and not stale_part.exists()
+        and remove_files.call_args.args == ("rebooted", old_image)
+        and remove_pair.call_args is not None
+        and remove_pair.call_args.args == ({"recipe_id": "rebooted", "pair": old_pair}, False))
 stale_blob.unlink(missing_ok=True)
 
 # Same-boot crash with a recycled pid (different process start time) is detected as stale.

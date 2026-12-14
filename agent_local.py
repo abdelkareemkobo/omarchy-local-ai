@@ -6353,6 +6353,8 @@ def begin_installing(rid, recipe, load_seconds=None, detached=False):
     old = load_installing(rid)
     if old is not None and (old.get("phase") == "failed" or not installing_alive(rid, old)):
       _remove_pull_tmp(old)
+      # Keep cleanup data in case the retry fails before rediscovering it.
+      record.update({key: old[key] for key in ("partials", "image", "pair") if key in old})
     write_atomic(installing_path(rid), json.dumps(record) + "\n")
     _publish_installing_locked(rid, record)
   return record
