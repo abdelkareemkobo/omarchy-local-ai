@@ -3788,8 +3788,7 @@ def admit_voice_variant(recipe, variant, profile, gpu, ctx):
 
 
 def admit_fresh_variant(recipe, variant, profile, gpu, ctx=None, same_ctx=True):
-  """Check headroom for a fresh setup, falling back to the largest smaller
-  variant that fits right now if free memory dropped during the download."""
+  """Check fresh setup headroom, then try variants with lower RAM or GPU needs."""
   try:
     check_headroom(variant, gpu)
     return variant
@@ -3799,7 +3798,8 @@ def admit_fresh_variant(recipe, variant, profile, gpu, ctx=None, same_ctx=True):
     available, gpu_free = free_memory(gpu)
     uma_free = _uma_vram_free_gib(gpu)
     for candidate in ordered_variants(recipe, gpu):
-      if candidate == variant:
+      if (candidate["peak_ram_gib"] >= variant["peak_ram_gib"]
+          and candidate["peak_gpu_gib"] >= variant["peak_gpu_gib"]):
         continue
       if same_ctx:
         if candidate.get("ctx") != variant.get("ctx"):

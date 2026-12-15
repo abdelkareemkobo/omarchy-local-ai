@@ -3659,6 +3659,14 @@ check("fresh use saves original variant stopped when no smaller variant fits",
       and saved_none["variant"] == drop_v15 and saved_none.get("unchecked") is True
       and units and '"--slots" "4"' in units[-1])
 
+with (
+  patch.object(a, "check_headroom", side_effect=[a.LocalError(a.NOT_ENOUGH_MEMORY), (40.0, 15.5)]),
+  patch.object(a, "free_memory", return_value=(40.0, 15.5)),
+):
+  raises("fresh fallback does not upgrade the selected variant when free VRAM rebounds",
+         lambda: a.admit_fresh_variant(drop_same_ctx_recipe, drop_v12, drop_profile, drop_gpu),
+         a.NOT_ENOUGH_MEMORY)
+
 # 7. Reboot-pending GPU memory cap errors are not bypassed by a smaller variant.
 with (
   patch.object(a, "check_headroom", side_effect=a.LocalError("wait for reboot", short=a.REBOOT_FOR_GPU_MEMORY)),
