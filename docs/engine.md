@@ -133,7 +133,11 @@ so it outlives the panel or terminal that asked for it. `remove` of a setup in
 progress cancels it, stopping that unit or the terminal's `use` process, and
 drops what it fetched.
 
-If a new setup cannot start because memory is busy, its manifest and unit are
+If free memory drops during a fresh download so the selected variant no longer
+fits, `use` re-evaluates the recipe's remaining variants (keeping the selected
+context for ordinary setups, or an explicit `--ctx` for Voice) and starts the
+largest one that fits using the weights and runtime already ready. If no fitting
+variant can start because memory is busy, the setup's manifest and unit are
 saved with `unchecked = true`. Its first plain `start [recipe]` performs the
 post-start authentication and model-ID checks; failure stops it and retains the
 flag for a retry. Autostart cannot be enabled before that first checked start.
