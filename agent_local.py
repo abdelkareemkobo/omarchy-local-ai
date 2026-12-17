@@ -3787,7 +3787,7 @@ def admit_voice_variant(recipe, variant, profile, gpu, ctx):
     return ready, check_headroom(ready, gpu)
 
 
-def admit_fresh_variant(recipe, variant, profile, gpu, ctx=None, same_ctx=True):
+def admit_fresh_variant(recipe, variant, profile, gpu, ctx=None, for_voice=False):
   """Check fresh setup headroom, then try variants with lower RAM or GPU needs."""
   try:
     check_headroom(variant, gpu)
@@ -3797,11 +3797,15 @@ def admit_fresh_variant(recipe, variant, profile, gpu, ctx=None, same_ctx=True):
       raise
     available, gpu_free = free_memory(gpu)
     uma_free = _uma_vram_free_gib(gpu)
+    # As at selection time, ordinary use keeps room that local models can free.
+    if (not for_voice and discrete_gpu(gpu) and gpu_free < variant["peak_gpu_gib"]
+        and _has_headroom(variant, available, gpu_free + local_held_vram_gib(gpu), uma_free)):
+      raise
     for candidate in ordered_variants(recipe, gpu):
       if (candidate["peak_ram_gib"] >= variant["peak_ram_gib"]
           and candidate["peak_gpu_gib"] >= variant["peak_gpu_gib"]):
         continue
-      if same_ctx:
+      if not for_voice:
         if candidate.get("ctx") != variant.get("ctx"):
           continue
       elif ctx and candidate.get("ctx") != ctx:
@@ -5072,13 +5076,12 @@ def _use_setup(rid, variant, args, catalog, profile, gpu, fresh, measured_load=N
   }
   if runtime.get("pair"):
     pair_setup(rid, manifest, runtime, profile["pair"])
-  # Downloaded is installed: when other models hold the memory it needs,
-  # re-evaluate smaller variants before keeping the setup stopped for later.
+  # Re-evaluate headroom after the download or keep the setup stopped for later.
   admission_error = None
   if not unit_active(rid) and load_model(rid) is None:
     try:
       admitted = admit_fresh_variant(
-        recipe, variant, profile, gpu, ctx=getattr(args, "ctx", None), same_ctx=not for_voice)
+        recipe, variant, profile, gpu, ctx=getattr(args, "ctx", None), for_voice=for_voice)
     except LocalError as error:
       admission_error = error
     else:

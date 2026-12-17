@@ -3564,7 +3564,7 @@ drop_catalog = SimpleNamespace(
   best={"class": []},
 )
 
-def run_fresh_drop(use_argv, target_rid, after_vram, before_vram=15.5):
+def run_fresh_drop(use_argv, target_rid, after_vram, before_vram=15.5, held_vram=0.0):
   for path in (a.model_manifest_path(target_rid), a.installing_path(target_rid),
                a.quadlet_path(target_rid), a.error_path(target_rid)):
     if os.path.exists(path):
@@ -3583,7 +3583,7 @@ def run_fresh_drop(use_argv, target_rid, after_vram, before_vram=15.5):
       ("ensure_key", {"return_value": "test-key"}),
       ("unit_active", {"return_value": False}),
       ("unit_props", {"return_value": {"ActiveState": "inactive"}}),
-      ("local_held_vram_gib", {"return_value": 0.0}),
+      ("local_held_vram_gib", {"return_value": held_vram}),
       ("free_memory", {"side_effect": lambda g: (40.0, vram_now[0])}),
       ("reclaim_page_cache", {}),
       ("evict_idle_weights", {}),
@@ -3603,6 +3603,20 @@ def run_fresh_drop(use_argv, target_rid, after_vram, before_vram=15.5):
     stack.enter_context(patch.object(a.time, "sleep"))
     rc = a.cmd_use(use_argv)
   return rc, a.load_model(target_rid), written_units, mat_mock.call_count, img_mock.call_count, start_mock.call_count
+
+rc, saved_held, units, mat_n, img_n, start_n = run_fresh_drop(
+  ["drop-same"], "drop-same", after_vram=12.0, before_vram=12.0, held_vram=4.0)
+check("fresh use saves the larger setup stopped when another model holds the missing VRAM",
+      rc == 0 and start_n == 0 and mat_n == 1 and img_n == 1
+      and saved_held["variant"] == drop_v15 and saved_held.get("unchecked") is True
+      and not saved_held.get("variant_for_room") and units and '"--slots" "4"' in units[-1],
+      f"rc={rc} start_n={start_n} manifest={saved_held and saved_held['variant']}")
+
+rc, saved_shared_drop, _, _, _, start_n = run_fresh_drop(
+  ["drop-same"], "drop-same", after_vram=12.0, before_vram=13.0, held_vram=2.0)
+check("fresh use still falls back when stopping other models would no longer make enough room",
+      rc == 0 and start_n == 1 and saved_shared_drop["variant"] == drop_v12
+      and saved_shared_drop.get("variant_for_room") is True)
 
 # 1. Reported 15.5 -> 13 GiB fixture on ordinary fresh `use`: falls back to 12 GiB same-context variant and starts it.
 rc, saved_drop, units, mat_n, img_n, start_n = run_fresh_drop(["drop-same"], "drop-same", after_vram=13.0)
@@ -3625,7 +3639,8 @@ check("fresh use keeps and starts the larger variant when free VRAM stays high",
 
 # 3. Reported 15.5 -> 13 GiB fixture through Voice (`use --for-voice`): starts 12 GiB variant and keeps default model.
 a.write_atomic(os.path.join(a.state_dir(), "last"), "existing-default\n")
-rc, saved_voice_drop, units, mat_n, img_n, start_n = run_fresh_drop(["--for-voice", "drop-same"], "drop-same", after_vram=13.0)
+rc, saved_voice_drop, units, mat_n, img_n, start_n = run_fresh_drop(
+  ["--for-voice", "drop-same"], "drop-same", after_vram=13.0, held_vram=4.0)
 check("fresh Voice use falls back to fitting same-context variant when VRAM drops 15.5 -> 13 GiB during download",
       rc == 0 and start_n == 1 and mat_n == 1 and img_n == 1
       and saved_voice_drop["variant"] == drop_v12

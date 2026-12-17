@@ -138,6 +138,8 @@ fits, `use` tries variants with lower RAM or GPU memory requirements (keeping th
 selected context for ordinary setups, or an explicit `--ctx` for Voice) and starts
 the first one that fits using the weights and runtime already ready. The setup
 keeps that variant, and the larger variant alone does not trigger an update.
+An ordinary setup on a discrete GPU keeps its selected variant stopped if
+the available RAM and the VRAM other local models could release would let it fit.
 If no fitting variant can start because memory is busy, the setup's manifest and unit are
 saved with `unchecked = true`. Its first plain `start [recipe]` performs the
 post-start authentication and model-ID checks; failure stops it and retains the
