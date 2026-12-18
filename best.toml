@@ -231,9 +231,10 @@ images = ["flux2-klein-4b-sdcpp", "z-image-turbo-sdcpp"]
 music = ["ace-step-1.5-turbo-acestep"]
 
 # On an RTX 5090 Desktop (32 GB VRAM), Qwen4 35B-A3B UD-Q4_K_XL + BF16 vision runs fully on GPU at
-# the full 262K window via llama.cpp CUDA (30.0 GiB peak VRAM, minimal host RAM so it fits 32 GB RAM
-# desktops where Basalt's 33 GiB host tier does not), decoding 247 tok/s short, 209 tok/s after a
-# 31.7K prompt (5,242 tok/s prefill), and 1,378 tok/s on code edits.
+# the full 262K window via llama.cpp CUDA (30.0 GiB peak VRAM with the card also driving the desktop,
+# minimal host RAM so it fits 32 GB RAM desktops where Basalt's 33 GiB host tier does not), decoding
+# 247 tok/s short, 227 tok/s after a 31.7K prompt (5,630 tok/s prefill), and 1,462 tok/s on code edits.
+# When the desktop holds more of the card, `use` falls back to the measured 131K variant (27.4 GiB).
 [[class]]
 gpu = "nvidia-rtx5090"
 vram_class = 32

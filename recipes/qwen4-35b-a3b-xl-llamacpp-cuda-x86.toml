@@ -26,10 +26,10 @@ files = [
 ]
 model = "UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf"
 
-# Measured on an RTX 5090 Desktop (32 GB VRAM, Ryzen 9 9950X, 32 GB host RAM): 30.0 GiB peak
-# VRAM at full 262K context (loaded in 26 s, 19.0 GiB host RAM still available during tools/bench),
-# decoding 246.6 tok/s on a short prompt, 209.3 tok/s after a 31.7K-token prompt read at
-# 5,242 tok/s, and 1,378.2 tok/s on a code edit.
+# Measured on an RTX 5090 Desktop (32 GB VRAM, Ryzen 9 9950X, 32 GB host RAM) with Hyprland driving a
+# 2560x1440 monitor from the card: 30.0 GiB peak VRAM at full 262K context (loaded in 31 s, 20.6 GiB
+# host RAM still available during tools/bench), decoding 246.9 tok/s on a short prompt, 226.6 tok/s
+# after a 31.7K-token prompt read at 5,630 tok/s, and 1,461.6 tok/s on a code edit.
 [[variant]]
 ctx = 262144
 peak_ram_gib = 4
@@ -39,6 +39,9 @@ peak_gpu_gib = 30.5
 ctx = 131072
 peak_ram_gib = 4
 peak_gpu_gib = 27.5
+# Measured 27.4 GiB peak on the same desktop, decoding 249.3, 227.6 and 1,442.8 tok/s on the same three
+# prompts. With 2.5 GiB of the card held by another process, `use` picked this variant on its own and
+# loaded in 27 s.
 
 # Qwen4's recommended thinking-mode defaults.
 [sampling]
