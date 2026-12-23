@@ -177,6 +177,47 @@ class TestMirrorWeights(unittest.TestCase):
       srv.shutdown()
       srv.server_close()
 
+  def test_oversized_response_stops_at_the_published_size(self):
+    payload = os.urandom(3 * 2**20)
+    sha = hashlib.sha256(payload).hexdigest()
+    record = {"repo": "unsloth/demo", "revision": "1" * 40, "path": "m.gguf", "size": len(payload), "sha256": sha, "license": "apache-2.0"}
+    part = a.partial_path(record)
+    on_disk = []
+
+    class H(http.server.BaseHTTPRequestHandler):
+      def log_message(self, *args):
+        pass
+      def do_GET(self):
+        body = b"X" * (8 * len(payload)) if self.path == "/mirror" else payload
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        try:
+          self.wfile.write(body)
+        except ConnectionError:
+          pass  # the client hangs up once it has seen too much
+
+    class SizeProgress(a.Progress):
+      def add(self, count):
+        super().add(count)
+        on_disk.append(os.path.getsize(part))
+
+    srv = _ThreadedServer(("127.0.0.1", 0), H)
+    t = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+    t.start()
+    try:
+      base = f"http://127.0.0.1:{srv.server_port}"
+      prog = SizeProgress(total=len(payload))
+      with patch.object(a, "weight_urls", return_value=[f"{base}/mirror", f"{base}/origin"]), \
+           patch.object(a.time, "sleep"):
+        a.download(record, prog)
+      self.assertLessEqual(max(on_disk), len(payload))
+      self.assertEqual(pathlib.Path(a.blob_path(record)).read_bytes(), payload)
+      self.assertEqual(prog.done, len(payload))
+    finally:
+      srv.shutdown()
+      srv.server_close()
+
   def test_safe_redirect_handler_strips_authorization_cross_host(self):
     seen_target_auth = []
 
