@@ -61,6 +61,14 @@ ENGINE = os.path.join(os.path.dirname(os.path.realpath(__file__)), "omarchy-loca
 # How often a setup rewrites its progress for the panel, and the window its speed is averaged over.
 PROGRESS_PUBLISH_SECONDS = 0.5
 PROGRESS_WINDOW_SECONDS = 4
+# How long a model's unit may take to stop before systemd kills what is left of it. A unit that
+# sets none takes the user manager's default, which Omarchy lowers to 2s (DefaultTimeoutStopSec
+# in user.conf.d/10-faster-shutdown.conf): less than a server holding tens of GiB needs to let
+# them go, so a stop that was asked for ended as a timeout and read as a crash. The stop is
+# podman rm, which gives the server podman's own stop timeout, 10s by default, between SIGTERM
+# and SIGKILL, then removes the container. 30s holds that and the removal after it, so at
+# podman's default the unit needs no StopTimeout= of its own.
+STOP_TIMEOUT_SECONDS = 30
 # Share of a pulled image's compressed size reserved on the bar for unpacking its layers to disk,
 # and the typical wchar-to-compressed ratio used to pace writes within large layers.
 IMAGE_EXTRACT_WEIGHT = 0.4
@@ -925,6 +933,13 @@ def reclaim_files(size):
     return True
   except OSError:
     return False
+def gpu_reclaim(mem, counted):
+  """GPUReclaim, up to the RAM that `counted` (MemAvailable or MemFree) leaves out. It can read
+  far above MemTotal, as about 129 GiB on a 32 GiB machine with two amdgpu cards."""
+  pooled = mem.get("GPUReclaim", 0)
+  if "MemTotal" not in mem:
+    return pooled
+  return max(0, min(pooled, mem["MemTotal"] - counted))
 def node():
   name = subprocess.run(["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"], capture_output=True, text=True).stdout.strip()
   mem = {line.split(":")[0]: int(line.split()[1]) * 1024 for line in open("/proc/meminfo") if line.split()[1:2]}
@@ -938,6 +953,11 @@ def data_dir():
     return os.path.join(home, ".local", "state", "omarchy", "agent-local", "data")
   return os.path.join(share, "agent-local")
 '''
+
+# The same copy here: node() needs it wherever it runs.
+_FABRIC_SCOPE = {}
+exec(FABRIC_SIDE, _FABRIC_SCOPE)
+gpu_reclaim = _FABRIC_SCOPE["gpu_reclaim"]
 
 
 def _fabric(peer):
@@ -3006,6 +3026,7 @@ def render_container(rid, recipe, runtime, variant, roles, gpu, fileset):
     "",
     "[Service]",
     f"TimeoutStartSec={20 if pair else 12}m",
+    f"TimeoutStopSec={STOP_TIMEOUT_SECONDS}s",
     "Restart=on-failure",
     "RestartSec=10s",
   ]
@@ -3683,15 +3704,6 @@ def _has_headroom(variant, available, gpu_free, uma_free=0.0):
   if uma_free > 0 and available - uma_free < _host_ram_need_gib(variant, uma_free):
     return False
   return variant["peak_gpu_gib"] <= 0 or gpu_free >= variant["peak_gpu_gib"]
-
-
-def gpu_reclaim(mem, counted):
-  """GPUReclaim, up to the RAM that `counted` (MemAvailable or MemFree) leaves out. It can read
-  far above MemTotal, as about 129 GiB on a 32 GiB machine with two amdgpu cards."""
-  pooled = mem.get("GPUReclaim", 0)
-  if "MemTotal" not in mem:
-    return pooled
-  return max(0, min(pooled, mem["MemTotal"] - counted))
 
 
 def free_memory(gpu):
@@ -4914,14 +4926,19 @@ UNIT_HOOK_RE = re.compile(r'^(Exec(?:StartPre|StartPost|StopPost)=-?)(?:"(?:[^"\
 # Older engines also ordered model units after graphical-session.target, which forced compositor
 # teardown to wait for container stop/removal on logout and shutdown.
 LEGACY_SESSION_ORDER_RE = re.compile(r'^After=graphical-session\.target\n?', re.M)
+# Older engines set no stop timeout either, see STOP_TIMEOUT_SECONDS. One goes in where render
+# writes it, after the start timeout that opens [Service]; a unit that sets its own keeps it,
+# whatever its value.
+STOP_TIMEOUT_SET_RE = re.compile(r'^TimeoutStopSec\s*=', re.M)
+SERVICE_HEAD_RE = re.compile(r'^(\[Service\][ \t]*\n(?:TimeoutStartSec=[^\n]*\n)?)', re.M)
 
 
 def repair_unit_hooks(wait=True):
-  """Points the hooks of every model unit at this engine and drops legacy session ordering that
-  serialized shutdown ahead of the compositor. A running model keeps its unit as it started; the
-  repaired unit applies from its next start or stop. Under the lock, so a unit that use, update or
-  remove is replacing is never written back; without wait it raises LockBusy rather than waiting.
-  Returns the models changed."""
+  """Points the hooks of every model unit at this engine, drops legacy session ordering that
+  serialized shutdown ahead of the compositor, and gives a unit without a stop timeout one. A
+  running model keeps its unit as it started; the repaired unit applies from its next start or
+  stop. Under the lock, so a unit that use, update or remove is replacing is never written back;
+  without wait it raises LockBusy rather than waiting. Returns the models changed."""
   repaired = []
   with Lock(wait=wait):
     for rid in known_models():
@@ -4933,6 +4950,15 @@ def repair_unit_hooks(wait=True):
       fixed = LEGACY_SESSION_ORDER_RE.sub("", fixed)
       if "\nPull=" not in fixed and "\nImage=" in fixed:
         fixed = re.sub(r"(\nImage=[^\n]+\n)", r"\1Pull=never\n", fixed, count=1)
+      service_head = SERVICE_HEAD_RE.search(fixed)
+      if service_head:
+        service_tail = fixed[service_head.end():].split("\n[", 1)[0]
+        if not STOP_TIMEOUT_SET_RE.search(service_tail):
+          fixed = (
+            fixed[:service_head.end()]
+            + f"TimeoutStopSec={STOP_TIMEOUT_SECONDS}s\n"
+            + fixed[service_head.end():]
+          )
       if fixed != text:
         write_atomic(path, fixed if fixed.endswith("\n") else fixed + "\n")
         repaired.append(rid)

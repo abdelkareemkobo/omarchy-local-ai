@@ -11,6 +11,7 @@ export XDG_CONFIG_HOME="$HOME/.config"
 python3 -I <<'PY'
 import copy
 import hashlib
+import importlib.util
 import io
 import json
 import os
@@ -1384,6 +1385,11 @@ if generator:
   check("Quadlet keeps internal network and container restrictions", option("--network", "omarchy-agent-local") and "--read-only" in argv and option("--cap-drop", "all") and option("--security-opt", "no-new-privileges"), exec_line)
   check("Quadlet publishes only the loopback endpoint", option("--publish", f"127.0.0.1:{a.port_for('model')}:8080"), exec_line)
   check("hostile server argument survives Quadlet as one argument", hostile in argv, repr(argv))
+  # What the unit's stop timeout has to hold: podman rm, at podman's own stop timeout, 10s by default.
+  stop_execs = [line for line in result.stdout.splitlines() if line.startswith("ExecStop=")]
+  check("Quadlet carries the stop timeout to the service, which stops through podman rm at podman's own stop timeout",
+        f"TimeoutStopSec={a.STOP_TIMEOUT_SECONDS}s" in result.stdout.splitlines() and len(stop_execs) == 1 and " rm " in stop_execs[0]
+        and not re.search(r"\s(-t|--time)\b", stop_execs[0]) and "--stop-timeout" not in exec_line, result.stdout)
 else:
   skip("Quadlet parser unavailable: Podman generator is not installed")
 
@@ -1510,6 +1516,39 @@ with patch.object(a, "systemctl") as reloaded:
   second = a.repair_unit_hooks()
 check("an older unit's After=graphical-session.target ordering is stripped once",
       first == ["paired"] and second == [] and a._read(a.quadlet_path("paired")) == pair_text.strip() and reloaded.call_count == 1, repr((first, second)))
+# A unit without a stop timeout takes the user manager's, 2s on Omarchy: too short for a server to
+# let go of its memory, so the stop ends as a timeout. Each unit sets its own, past the 10s podman
+# gives the server before killing it. Units older engines wrote get it once; one that sets its own
+# keeps it.
+stop_line = f"TimeoutStopSec={a.STOP_TIMEOUT_SECONDS}s\n"
+for unit_kind, rendered in (("paired", pair_text), ("single", a.render_container("demo", recipe, runtime, variant, {"model": "model"}, gpu, "b" * 16))):
+  service_section = rendered.split("\n[Service]\n", 1)[1]
+  check(f"a {unit_kind} model's unit sets a 30s stop timeout in its [Service] section, past podman's own 10s",
+        stop_line == "TimeoutStopSec=30s\n" and stop_line in service_section and "\n[" not in service_section
+        and rendered.count("TimeoutStopSec") == 1 and "StopTimeout" not in rendered, rendered)
+a.write_atomic(a.quadlet_path("paired"), pair_text.replace(stop_line, "", 1))
+with patch.object(a, "systemctl") as reloaded:
+  first = a.repair_unit_hooks()
+  second = a.repair_unit_hooks()
+check("an older unit without a stop timeout is given one once, and the rest left as it was",
+      first == ["paired"] and second == [] and a._read(a.quadlet_path("paired")) == pair_text.strip()
+      and [call.args for call in reloaded.call_args_list] == [("daemon-reload",)], repr((first, second, reloaded.call_args_list)))
+for own_timeout in ("TimeoutStopSec=45s\n", "TimeoutStopSec = 2min\n", "TimeoutStopSec=infinity\n"):
+  customized = pair_text.replace(stop_line, own_timeout, 1)
+  a.write_atomic(a.quadlet_path("paired"), customized)
+  with patch.object(a, "systemctl") as reloaded:
+    first = a.repair_unit_hooks()
+  check(f"a unit's own {own_timeout.strip()} is kept, and nothing reloaded",
+        first == [] and a._read(a.quadlet_path("paired")) == customized.strip() and not reloaded.called, repr(first))
+# A unit whose [Service] no longer opens with the start timeout still gets its stop timeout.
+bare = pair_text.replace(stop_line, "", 1).replace("TimeoutStartSec=20m\n", "", 1)
+a.write_atomic(a.quadlet_path("paired"), bare)
+with patch.object(a, "systemctl"):
+  first = a.repair_unit_hooks()
+  second = a.repair_unit_hooks()
+check("a unit without a start timeout is given its stop timeout under [Service] once",
+      first == ["paired"] and second == [] and bare != pair_text.replace(stop_line, "", 1)
+      and a._read(a.quadlet_path("paired")) == bare.replace("\n[Service]\n", "\n[Service]\n" + stop_line, 1).strip(), repr((first, second)))
 # Under the lock: refresh leaves the units alone while another command holds it, as an update may be
 # replacing one, and repairs them once it's free.
 a.write_atomic(a.quadlet_path("paired"), pair_text.replace(f"{engine} ", "/usr/bin/env omarchy-models "))
@@ -1565,6 +1604,19 @@ check("rank 1 starts on the peer as its user, with the head's command and the sa
       and f"/home/bob/.local/state/omarchy/agent-local/data/models/paired/{'e' * 16}.rank1:/state" in worker
       and worker[worker.index("f" * 64) + 1:][:2] == ["server", "serve"] and worker[-4:] == ["--host", "127.0.0.1", "--port", str(a.port_for("paired"))], repr(worker))
 os.unlink(a.pair_setup_path("paired"))
+# What the peer is sent runs there on its own, with nothing of this engine beside it.
+def alone(peer, command, input=None, timeout=60, check=True):
+  return a.subprocess.run(shlex.split(command), input=input, capture_output=True, text=True, timeout=timeout, env=dict(os.environ, PATH=f"{peer_bin}:{os.environ['PATH']}"))
+peer_bin = Path(a.data_dir(), "peer-bin")
+peer_bin.mkdir(parents=True)
+(peer_bin / "nvidia-smi").write_text("#!/bin/sh\necho 'NVIDIA GB10'\n")
+(peer_bin / "nvidia-smi").chmod(0o755)
+with patch.object(a, "pair_ssh", side_effect=alone) as sent:
+  try:
+    peer_node = a.pair_python("bob@10.99.1.2", "node()")
+  except ValueError:
+    peer_node = {"error": alone("", *sent.call_args.args[1:], **sent.call_args.kwargs).stderr[-300:]}
+check("the peer's node() runs with only what it's sent", peer_node.get("gpu") == "NVIDIA GB10" and peer_node.get("ram_total", 0) > 0 and peer_node.get("ram_free", 0) > 0, repr(peer_node))
 # Setup copies the image (only when the peer lacks it) and the file set, and makes both ranks' state folders.
 ran = []
 def fake_run(argv, **kwargs):
@@ -4107,6 +4159,29 @@ with (
 ):
   check("admit_fresh_variant falls back to smaller same-context variant on unified GPU",
         a.admit_fresh_variant(unified_recipe, unified_big, unified_drop_profile, unified_drop_gpu) == unified_small)
+
+# The images a change builds in CI.
+workflows = Path(os.environ["ENGINE_ROOT"]) / ".github"
+if (workflows / "images.py").is_file():
+  spec = importlib.util.spec_from_file_location("ci_images", workflows / "images.py")
+  ci = importlib.util.module_from_spec(spec)
+  spec.loader.exec_module(ci)
+  ci_table = json.loads((workflows / "images.json").read_text())
+  folders = {path.name for path in (workflows.parent / "images").iterdir() if path.is_dir()}
+  check("CI has runners and a check for every image, and no others", folders == {ci.folder(name) for name in ci_table}
+        and all(row["check"] and row["runners"] and set(row["runners"]) <= set(ci.RUNNERS) for row in ci_table.values()), repr(folders ^ set(ci_table)))
+  check("a change to one image builds that image", ci.changed_images(["images/gufo/Containerfile", "README.md"], ci_table, ci_table) == {"gufo"})
+  check("a change to a file other images take builds them too", ci.changed_images(["images/voice-lite/voice_cpu.py"], ci_table, ci_table) == {"voice-lite", "voice-danish-cpu"})
+  edited = dict(ci_table, sdcpp=dict(ci_table["sdcpp"], check="old"))
+  check("a change to one image's runners or check builds that image", ci.changed_images([ci.TABLE], ci_table, edited) == {"sdcpp"})
+  removed = ci_table.copy()
+  del removed["voice-lite-kokoro-cuda"]
+  check("removing a row still selects the image for the missing runner check",
+        ci.changed_images([ci.TABLE], removed, ci_table) == {"voice-lite-kokoro-cuda"})
+  check("a change to the workflow builds the sample, not everything", ci.changed_images([".github/workflows/images.yml"], ci_table, ci_table) == set(ci.SAMPLE) <= set(ci_table))
+  jobs, joined = ci.matrices({"voice-lite", "gufo"}, ci_table, ci.FORK_RUNNERS)
+  check("a multi-arch image builds per architecture and is joined, on a fork's own machines", [job["arch"] for job in jobs] == ["", "amd64", "arm64"]
+        and joined == [{"name": "voice-lite"}] and all("untrusted" in job["runner"] for job in jobs), repr(jobs))
 
 # Every image that puts Caddy in front of a server runs under a read-only root without TLS:
 # its Caddyfile must turn off admin, auto HTTPS, config persistence and storage cleaning, or
