@@ -865,6 +865,14 @@ check("CUDA runtimes stay off drivers too old to load their kernels",
       and a.runtime_supports(driver_rt, dict(rtx3090_580, driver_version="620.70.06"))
       and a.runtime_supports(driver_rt, dict(rtx3090_580, driver_version=""))
       and a.runtime_supports(dict(runtime, gpus=["nvidia-discrete"]), rtx3090_580), str(rtx3090_580))
+older_driver_rt = dict(driver_rt, nvidia_driver=580)
+check("a runtime that works on an older driver sets its own minimum",
+      a.runtime_supports(older_driver_rt, rtx3090_580)
+      and not a.runtime_supports(older_driver_rt, dict(rtx3090_580, driver_version="575.64.05")))
+check("validate_runtime checks nvidia_driver's format and requires cdi-nvidia",
+      not a.validate_runtime("cuda-x86", older_driver_rt)
+      and any("nvidia_driver" in e for e in a.validate_runtime("cuda-x86", dict(driver_rt, nvidia_driver="580")))
+      and any("nvidia_driver" in e for e in a.validate_runtime("test", dict(runtime, nvidia_driver=580))))
 driver_reason = a.compatibility(SimpleNamespace(recipes={"model": dict(recipe, runtime="cuda-x86")}, runtimes={"cuda-x86": driver_rt}),
                                 "model", profile, rtx3090_580)
 check("a recipe whose runtime needs a newer driver says so",
