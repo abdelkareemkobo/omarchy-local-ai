@@ -17,6 +17,7 @@ import os
 import re
 from pathlib import Path
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -28,6 +29,8 @@ from unittest.mock import MagicMock, mock_open, patch
 
 sys.path.insert(0, os.environ["ENGINE_ROOT"])
 import agent_local as a
+# The machine running these tests may be in Tiny itself.
+real_tiny_session, a.tiny_session = a.tiny_session, lambda: False
 import runpy
 bench = SimpleNamespace(**runpy.run_path(str(Path(os.environ["ENGINE_ROOT"]) / "tools/bench")))
 
@@ -258,44 +261,159 @@ rival = dict(gpu, family="amd-other")
 tied = dict(profile, gpus=[gpu, rival])
 raises("different GPU families tied for memory require selection", lambda: a.choose_gpu(tied), "--gpu")
 check("explicit GPU resolves a memory tie", a.choose_gpu(tied, "amd-other") == rival)
-with patch.object(a, "platform_name", return_value="aarch64-n1x"), patch.object(a, "amd_gpus", return_value=[]), patch.object(a, "intel_gpus", return_value=[]), patch.object(a, "meminfo", return_value={"MemTotal": 120 * 2**30}):
+with patch.object(a, "platform_name", return_value="aarch64-n1x"), patch.object(a, "amd_gpus", return_value=[]), patch.object(a, "intel_gpus", return_value=[]), patch.object(a, "meminfo", return_value={"MemTotal": 120 * 2**30}), \
+     patch.object(a, "_nvidia_smi", return_value=[]):
   n1x = a.machine_profile()
 check("an N1x laptop has a unified NVIDIA GPU of its own family", n1x["ram_class"] == 128 and [(g["vendor"], g["family"], g["memory_gib"]) for g in n1x["gpus"]] == [("nvidia", "nvidia-n1x", 120)])
 spark = dict(recipe, hardware=[{"gpu": "nvidia-gb10", "measured": "measurements/model.toml"}])
 check("an N1x runs what a GB10 with the same memory runs", a.runtime_supports(dict(runtime, gpus=["nvidia-gb10"]), n1x["gpus"][0]) and a.match_class({"class": [dict(entry, gpu="nvidia-gb10", ram_class=128)]}, n1x, n1x["gpus"][0]) is not None)
 check("best treats the N1x and GB10 as one class", any("same selectors" in e for e in a.validate_best({"class": [dict(entry, gpu="nvidia-gb10", ram_class=128, recipes=["spark"]), dict(entry, gpu="nvidia-n1x", ram_class=128, recipes=["spark"])]}, {"spark": spark})))
+spark_48 = dict(entry, gpu="nvidia-gb10", ram_class=48, recipes=["spark"])
+check("best accepts the 48 GB RTX Spark class", not a.validate_best({"class": [spark_48]}, {"spark": spark}))
 bounded_spark_catalog = a.load_catalog()
-spark_qwen = "qwen4-35b-a3b-iq3s-llamacpp-cuda-arm64"
+spark_48_picks = {
+    "recipes": "muse-glimmer-1.5-30b-basalt-cuda",
+    "voice_brains": "muse-glimmer-1.5-30b-basalt-cuda",
+    "images": "flux2-klein-4b-sdcpp-cuda",
+    "videos": "minimax-h3-sdcpp-cuda-bounded",
+    "music": "ace-step-1.5-turbo-acestep-cuda",
+}
+with patch.object(a, "amd_gpus", return_value=[]), patch.object(a, "intel_gpus", return_value=[]), \
+     patch.object(a, "nvidia_gpus", return_value=[]), patch.object(a, "cached_pair", return_value=None), \
+     patch.object(a.platform, "machine", return_value="aarch64"), patch.object(a, "_nvidia_smi", return_value=[]), \
+     patch.object(a, "meminfo", return_value={"MemTotal": 43_494_088 * 1024}):
+  for spark_platform in ("aarch64-n1x", "aarch64-gb10", "x86"):
+    with patch.object(a, "platform_name", return_value=spark_platform):
+      capped_spark = a.machine_profile()
+      with patch.object(a, "meminfo", return_value={"MemTotal": 60_315_896 * 1024}):
+        stock_spark = a.machine_profile()
+    if spark_platform == "x86":
+      check("other platforms still classify 41.48 GiB of visible RAM as 64 GB", capped_spark["ram_class"] == 64)
+      continue
+    check(f"{spark_platform} classifies 41.48 GiB visible as 48 GB", capped_spark["ram_class"] == 48)
+    for field, recipe_id in spark_48_picks.items():
+      check(f"{spark_platform} selects the 48 GB Spark pick for {field}",
+            a.resolve_best(bounded_spark_catalog, capped_spark, field=field)[0] == recipe_id)
+    for spark_profile in (capped_spark, stock_spark):
+      check(f"{spark_platform} retains the GPU Danish voice at {spark_profile['ram_class']} GB",
+            a.resolve_best(bounded_spark_catalog, spark_profile, field="voice", language="da")[0] == "edda-supertonic-voice-gb10")
+    check(f"{spark_platform} retains the 64 GB text and video picks at 57.52 GiB visible",
+          stock_spark["ram_class"] == 64 and a.resolve_best(bounded_spark_catalog, stock_spark)[0] == "muse-glimmer-1.5-30b-basalt-cuda"
+          and a.resolve_best(bounded_spark_catalog, stock_spark, field="videos")[0] == "minimax-h3-sdcpp-cuda")
+    voice_pick, voice_variant, _, _ = a.resolve_best(bounded_spark_catalog, stock_spark, field="voice_brains")
+    check(f"{spark_platform} selects Glimmer's 262K Voice preset at 57.52 GiB visible",
+          voice_pick == "muse-glimmer-1.5-30b-basalt-cuda" and voice_variant["ctx"] == 262144
+          and voice_variant["peak_ram_gib"] == 24)
+    check(f"{spark_platform} offers Glimmer, then Inkling and Qwen4, for Voice at 64 GB",
+          a.voice_brain_recommendations(bounded_spark_catalog, stock_spark)
+          == ["muse-glimmer-1.5-30b-basalt-cuda", "inkling-2-mini-tensorfold", "qwen4-35b-a3b-llamacpp-cuda"])
+spark_qwen = "qwen4-35b-a3b-iq3xxs-llamacpp-cuda-arm64"
+experimental_qwen = "qwen4-35b-a3b-iq3s-llamacpp-cuda-arm64"
 spark_inkling = "inkling-2-mini-iq3s-llamacpp-cuda-arm64"
-with patch.object(a, "platform_name", return_value="aarch64-n1x"), \
-     patch.object(a, "amd_gpus", return_value=[]), patch.object(a, "intel_gpus", return_value=[]), \
-     patch.object(a, "cached_pair", return_value=None), \
-     patch.object(a, "meminfo", return_value={"MemTotal": 26_723_024 * 1024}):
-  bounded_n1x = a.machine_profile()
+with patch.object(a, "amd_gpus", return_value=[]), patch.object(a, "intel_gpus", return_value=[]), \
+     patch.object(a, "cached_pair", return_value=None), patch.object(a, "_nvidia_smi", return_value=[]), \
+     patch.object(a.platform, "machine", return_value="aarch64"):
+  with patch.object(a, "platform_name", return_value="aarch64-n1x"), \
+       patch.object(a, "meminfo", return_value={"MemTotal": 26_661_776 * 1024}):
+    bounded_n1x = a.machine_profile()
+  with patch.object(a, "platform_name", return_value="aarch64-gb10"), \
+       patch.object(a, "meminfo", return_value={"MemTotal": 30 * 2**30}):
+    bounded_gb10 = a.machine_profile()
 bounded_gpu = bounded_n1x["gpus"][0]
+for image_id, image_peak in (("flux2-klein-4b-sdcpp-cuda", 14.30), ("z-image-turbo-sdcpp-cuda", 15.65)):
+  image_variant, _ = a.pick_variant(bounded_spark_catalog.recipes[image_id], bounded_n1x, bounded_gpu)
+  check(f"{image_id} budgets for its 48 GB measured peak and still fits the 32 GB capped N1x",
+        image_variant is not None and image_variant["peak_ram_gib"] >= image_peak)
 with patch.object(a.platform, "machine", return_value="aarch64"):
-  inkling_pick, inkling_variant, _, _ = a.resolve_best(bounded_spark_catalog, bounded_n1x)
-  voice_picks = a.voice_brain_recommendations(bounded_spark_catalog, bounded_n1x)
+  for spark_profile in (bounded_n1x, bounded_gb10):
+    for field in ("recipes", "voice_brains"):
+      pick, picked_variant, skipped, spark_gpu = a.resolve_best(bounded_spark_catalog, spark_profile, field=field)
+      check(f"{spark_profile['platform']} selects 128K Qwen4 for {field}",
+            pick == spark_qwen and picked_variant["ctx"] == 131072,
+            f"Selected {pick} at {picked_variant['ctx']} tokens on {spark_gpu['family']}, skipped {skipped!r}")
+    check(f"{spark_profile['platform']} keeps Inkling as the second Voice-brain pick",
+          a.voice_brain_recommendations(bounded_spark_catalog, spark_profile) == [spark_qwen, spark_inkling])
+  inkling_pick, inkling_variant, _, _ = a.resolve_best(bounded_spark_catalog, bounded_n1x, ctx=65536)
+  trial_variant, _ = a.compatibility(bounded_spark_catalog, experimental_qwen, bounded_n1x, bounded_gpu)
   spark_rows = {row["id"]: row for row in a.recipe_listing(bounded_spark_catalog, bounded_n1x, experimental=True)}
-  default_spark_ids = {row["id"] for row in a.recipe_listing(bounded_spark_catalog, bounded_n1x)}
-check("the capped N1x selects 64K Inkling with the normal desktop reserve",
+  default_spark_rows = {row["id"]: row for row in a.recipe_listing(bounded_spark_catalog, bounded_n1x)}
+check("the capped N1x falls back to Inkling when 64K is requested",
       inkling_pick == spark_inkling and inkling_variant["ctx"] == 65536
       and inkling_variant["peak_ram_gib"] + a.RESERVE_GIB <= bounded_n1x["ram_gib"]
       and "n1x_desktop_reserve_gib" not in inkling_variant)
-check("the 64K Voice recommendation is scoped to the 32 GB class",
-      voice_picks == [spark_inkling]
-      and not a.match_class(bounded_spark_catalog.best, dict(n1x, ram_class=64), n1x["gpus"][0], "voice_brains"))
-check("Qwen4 fits the capped N1x only as an experimental preset",
-      spark_rows[spark_qwen]["available"] and spark_rows[spark_qwen]["experimental"]
-      and not spark_rows[spark_qwen]["best"]
-      and spark_qwen not in default_spark_ids)
-qwen_variant = bounded_spark_catalog.recipes[spark_qwen]["variant"][0]
-check("the experimental reserve applies only on N1x and still requires adequate RAM",
-      not a.fits(qwen_variant, bounded_n1x, dict(bounded_gpu, family="nvidia-gb10"))[0]
+check("the capped N1x lists Qwen4 IQ3_XXS as the text recommendation",
+      default_spark_rows[spark_qwen]["available"] and default_spark_rows[spark_qwen]["best"])
+check("64K experimental Qwen4 fits by recipe ID and the listing offers IQ3_XXS",
+      trial_variant is not None and trial_variant["ctx"] == 65536
+      and spark_rows[experimental_qwen]["experimental"] and not spark_rows[experimental_qwen]["available"]
+      and not spark_rows[experimental_qwen]["best"] and experimental_qwen not in default_spark_rows)
+qwen_recipe = bounded_spark_catalog.recipes[spark_qwen]
+qwen_variant = qwen_recipe["variant"][0]
+check("the reduced reserve follows the N1x platform and still requires adequate RAM",
+      a.fits(qwen_variant, bounded_n1x, bounded_gb10["gpus"][0])[0]
+      and not a.fits(qwen_variant, dict(bounded_gb10, ram_gib=bounded_n1x["ram_gib"]), bounded_gb10["gpus"][0])[0]
       and not a.fits(qwen_variant, dict(bounded_n1x, ram_gib=25), bounded_gpu)[0])
-check("a recommended recipe cannot lower the N1x desktop reserve",
-      any("allowed only on experimental recipes" in error for error in
-          a.validate_recipe(spark_qwen, dict(bounded_spark_catalog.recipes[spark_qwen], experimental=False),
+tiny_id = "deepseek-v4.1-flash-tensorfold"
+tiny_recipe = bounded_spark_catalog.recipes[tiny_id]
+tiny_variant = tiny_recipe["variant"][0]
+real_spark = dict(bounded_gb10, ram_gib=121.92, gpus=[dict(bounded_gb10["gpus"][0], family="nvidia-gb10", memory_gib=121.92, max_memory_gib=121.92)])
+spark_in_tiny = dict(real_spark, tiny=True)
+desktop_ok, desktop_reason = a.fits(tiny_variant, real_spark, real_spark["gpus"][0])
+check("the one-Spark DeepSeek fits in Tiny only", a.fits(tiny_variant, spark_in_tiny, real_spark["gpus"][0])[0] and not desktop_ok)
+check("the full desktop's refusal points to Tiny", "plus 8 GiB" in desktop_reason and "omarchy system tiny on" in desktop_reason, desktop_reason)
+smaller_ok, smaller_reason = a.fits(tiny_variant, dict(spark_in_tiny, ram_gib=119.9), real_spark["gpus"][0])
+check("Tiny still keeps its own reserve, and no hint where Tiny wouldn't help", not smaller_ok and "plus 6 GiB" in smaller_reason and "tiny on" not in smaller_reason, smaller_reason)
+for tiny_mode, reserve in ((False, 8), (True, 6)):
+  mode_spark = dict(real_spark, tiny=tiny_mode)
+  check(f"every recipe leaves {reserve} GiB {'in Tiny' if tiny_mode else 'on the full desktop'}",
+        a.fits({"peak_ram_gib": 121.9 - reserve, "peak_gpu_gib": 0}, mode_spark, real_spark["gpus"][0])[0]
+        and not a.fits({"peak_ram_gib": 122 - reserve, "peak_gpu_gib": 0}, mode_spark, real_spark["gpus"][0])[0])
+check("an N1x recipe's smaller reserve still counts in Tiny", a.fits(qwen_variant, dict(bounded_n1x, tiny=True), bounded_gpu)[0])
+with patch.object(a, "free_memory", return_value=(118.0, 118.0)):
+  check("the panel refuses on the desktop a model that fits only in Tiny, whatever is free",
+        a.start_fit({"variant": tiny_variant, "gpu": "nvidia-gb10"}, real_spark) == (False, "Fits only in Tiny")
+        and a.start_fit({"variant": tiny_variant, "gpu": "nvidia-gb10"}, spark_in_tiny) == (True, ""))
+raises("so does a start, naming Tiny", lambda: a.check_tiny_only(tiny_variant, real_spark, real_spark["gpus"][0]), "omarchy system tiny on")
+check("a start in Tiny, and one that Tiny wouldn't help, are left to the other checks",
+      a.check_tiny_only(tiny_variant, spark_in_tiny, real_spark["gpus"][0]) is None
+      and a.check_tiny_only(dict(tiny_variant, peak_ram_gib=200), real_spark, real_spark["gpus"][0]) is None)
+tiny_manifest = {"recipe_id": tiny_id, "recipe": tiny_recipe, "variant": tiny_variant, "gpu": "nvidia-gb10"}
+for make_room in (False, True):
+  with patch.object(a, "resolve_model", return_value=tiny_manifest), patch.object(a, "unit_active", return_value=False), patch.object(a, "repair_unit_hooks"), \
+       patch.object(a, "clear_error"), patch.object(a, "write_status"), patch.object(a, "evict_idle_weights"), patch.object(a, "record_error") as recorded, \
+       patch.object(a, "make_room") as roomed, patch.object(a, "check_headroom") as headroom:
+    raises(f"models start{' --make-room' if make_room else ''} on the desktop refuses it",
+           lambda: a._start(SimpleNamespace(recipe=tiny_id, make_room=make_room), bounded_spark_catalog, real_spark), "it fits in Tiny")
+    check("before stopping other models", not roomed.called and not headroom.called and recorded.call_args.args == (tiny_id, "Fits only in Tiny"))
+tiny_halo = {"vendor": "amd", "family": "amd-strix-halo", "memory_gib": 31.6, "unified": True, "max_memory_gib": 54}
+halo_machine = {"platform": "x86", "ram_gib": 62.0, "gpus": [tiny_halo]}
+halo_variant = {"peak_ram_gib": 55.5, "peak_gpu_gib": 55.5}
+check("an AMD GPU's limit follows Tiny too",
+      a.gpu_memory_ceiling_gib(tiny_halo, 62.0) == 54 and a.gpu_memory_ceiling_gib(tiny_halo, 62.0, True) == 56
+      and a.fits(halo_variant, dict(halo_machine, tiny=True), tiny_halo)[0] and "tiny on" in a.fits(halo_variant, halo_machine, tiny_halo)[1]
+      and a.gpu_pages_limit(62 * 2**30, True) - a.gpu_pages_limit(62 * 2**30) == 2 * 2**30 // os.sysconf("SC_PAGE_SIZE"))
+for peer_tiny, admitted in ((True, True), (False, False), (None, False)):
+  peer_node = {"ram_available": 107 * 2**30, "ram_free": 107 * 2**30, "host": "spark-2"} | ({} if peer_tiny is None else {"tiny": peer_tiny})
+  with patch.object(a, "pair_python", return_value=peer_node):
+    try:
+      a.peer_headroom("peer", {"peak_ram_gib": 100})
+      went = True
+    except a.LocalError:
+      went = False
+  check(f"a peer keeps its own mode's reserve (tiny: {peer_tiny})", went == admitted)
+with tempfile.TemporaryDirectory() as runtime_dir, patch.dict(os.environ, {"XDG_RUNTIME_DIR": runtime_dir}):
+  before_marker = real_tiny_session()
+  Path(runtime_dir, "omarchy-tiny").touch()
+  check("Tiny is read from this boot's marker", not before_marker and real_tiny_session())
+  with patch.object(a, "tiny_session", real_tiny_session):
+    check("and the machine's profile says so", a.machine_profile().get("tiny") is True)
+check("a non-experimental recipe must reserve at least 6 GiB on N1x",
+      any("must be at least 6" in error for error in
+          a.validate_recipe(spark_qwen, dict(qwen_recipe, variant=[dict(qwen_variant, n1x_desktop_reserve_gib=5)]),
+                            bounded_spark_catalog.runtimes)))
+check("a non-experimental recipe needs native N1x evidence to override the reserve",
+      any("requires an N1x measurement" in error for error in
+          a.validate_recipe(spark_qwen, dict(qwen_recipe, hardware=[dict(qwen_recipe["hardware"][0], gpu="nvidia-gb10")]),
                             bounded_spark_catalog.runtimes)))
 
 # Families that share a class may each have a measurement: a machine shows its own family's,
@@ -345,6 +463,8 @@ with patch.object(a, "TTM_PAGES_LIMIT", str(drm / "pages-limit")):
   check("the kernel's page limit caps what an Intel GPU addresses", a.intel_gpus(64, str(drm))[0]["memory_gib"] == 32)
 with patch.object(a, "meminfo", return_value={"MemAvailable": 20 * 2**30, "GPUReclaim": 28 * 2**30, "GPUActive": 2 * 2**30}):
   check("memory a GPU driver pooled counts as free, and what it holds as used", a.free_memory(arc[0]) == (48, 46))
+with patch.object(a, "meminfo", return_value={"MemTotal": 32 * 2**30, "MemAvailable": 19 * 2**30, "MemFree": 5 * 2**30, "GPUReclaim": 129 * 2**30}):
+  check("a GPU pool larger than RAM counts as no more than the RAM it could be", a.free_memory(arc[0]) == (32, 48))
 (drm / "devices" / "0000:00:02.0" / "device").write_text("0x64a0\n")
 with patch.object(a, "TTM_PAGES_LIMIT", str(drm / "no-limit")):
   arc140v = a.intel_gpus(32, str(drm))
@@ -413,10 +533,10 @@ full_variant = {"peak_ram_gib": 4, "peak_gpu_gib": 15}
 offload_variant = {"peak_ram_gib": 14, "peak_gpu_gib": 8, "args": ["--offload-to-cpu"]}
 shared_card = {"kind": "image", "variant": [full_variant, offload_variant]}
 card_profile = dict(big_card, gpus=[card_16])
-def roomy(recipe, variant, free_vram, held=0.0, gpu=card_16, profile=card_profile):
+def roomy(recipe, variant, free_vram, held=0.0, gpu=card_16, profile=card_profile, allow_shorter=False):
   with (patch.object(a, "free_memory", return_value=(40.0, free_vram)),
         patch.object(a, "local_held_vram_gib", return_value=held)):
-    return a.roomy_variant(recipe, variant, profile, gpu)
+    return a.roomy_variant(recipe, variant, profile, gpu, allow_shorter=allow_shorter)
 check("a card with room for the largest variant keeps it, counting what running models would free",
       a.pick_variant(shared_card, card_profile, card_16)[0] is full_variant
       and roomy(shared_card, full_variant, 15.2) is full_variant
@@ -431,6 +551,22 @@ check("the largest variant stays where no other fits the room, the RAM, or the s
       and roomy({"variant": [dict(full_variant, ctx=65536), dict(offload_variant, ctx=32768)]}, full_variant, 13.6) is full_variant)
 check("a unified GPU, whose desktop shares its RAM by design, is left alone",
       roomy(shared_card, full_variant, 13.6, gpu=found_amd[1], profile=apu_profile) is full_variant)
+rtx_laptop = dict(amd_card, vendor="nvidia", family="nvidia-rtx5090-laptop")
+laptop_profile = dict(big_card, gpus=[rtx_laptop])
+laptop_qwen = bounded_spark_catalog.recipes["qwen4-35b-a3b-llamacpp-cuda-x86"]
+laptop_variant, _ = a.pick_variant(laptop_qwen, laptop_profile, rtx_laptop)
+check("a busy RTX 5090 Laptop uses 96K when the context was left to the engine",
+      laptop_variant["ctx"] == 131072
+      and roomy(laptop_qwen, laptop_variant, 23.45, gpu=rtx_laptop, profile=laptop_profile, allow_shorter=True) is laptop_variant
+      and roomy(laptop_qwen, laptop_variant, 23.2, gpu=rtx_laptop, profile=laptop_profile, allow_shorter=True)["ctx"] == 98304
+      and roomy(laptop_qwen, laptop_variant, 23.2, gpu=rtx_laptop, profile=laptop_profile) is laptop_variant)
+rtx_desktop = dict(amd_card, vendor="nvidia", family="nvidia-rtx4090")
+smaller_rtx = dict(card_16, vendor="nvidia", family="nvidia-rtx5080")
+for offload_id in ("qwen4-35b-a3b-llamacpp-cuda-offload", "inkling-2-mini-llamacpp-cuda-offload"):
+  offload_recipe = bounded_spark_catalog.recipes[offload_id]
+  check(f"{offload_id} uses 128K on the measured RTX 4090 and 64K on a 16 GiB card",
+        a.pick_variant(offload_recipe, dict(big_card, gpus=[rtx_desktop]), rtx_desktop)[0]["ctx"] == 131072
+        and a.pick_variant(offload_recipe, dict(card_profile, gpus=[smaller_rtx]), smaller_rtx)[0]["ctx"] == 65536)
 with (patch.object(a, "known_models", return_value=["running", "stopping", "idle"]),
       patch.object(a, "unit_props", side_effect=lambda rid, *_: {
         "running": {"ActiveState": "active", "ControlGroup": "/running"},
@@ -594,8 +730,19 @@ check("discrete NVIDIA GPUs parse name, VRAM, vram_class and unified=False",
       ], str(nv_cards))
 with patch.object(a, "platform_name", return_value="aarch64-gb10"), patch.object(a, "amd_gpus", return_value=[]), \
      patch.object(a, "intel_gpus", return_value=[]), patch.object(a, "nvidia_gpus", side_effect=AssertionError("unified platform should not probe discrete nvidia")), \
-     patch.object(a, "meminfo", return_value={"MemTotal": 120 * 2**30}):
+     patch.object(a, "meminfo", return_value={"MemTotal": 120 * 2**30}), patch.object(a, "_nvidia_smi", return_value=[]):
   check("unified NVIDIA platforms do not also probe discrete NVIDIA cards", [g["family"] for g in a.machine_profile()["gpus"]] == ["nvidia-gb10"])
+gb10_rt = {"gpus": ["nvidia-gb10"], "run": {"devices": ["cdi-nvidia"]}}
+def gb10_profile(smi):
+  with patch.object(a, "platform_name", return_value="aarch64-gb10"), patch.object(a, "amd_gpus", side_effect=lambda: []), \
+       patch.object(a, "intel_gpus", side_effect=lambda ram: []), patch.object(a, "meminfo", return_value={"MemTotal": 120 * 2**30}), \
+       patch.object(a, "_nvidia_smi", return_value=smi):
+    return a.machine_profile()["gpus"][0]
+gb10_580, gb10_unread = gb10_profile(["580.95.05"]), gb10_profile([])
+check("unified NVIDIA platforms read the driver that CUDA runtimes are gated on",
+      gb10_580["driver_version"] == "580.95.05" and not a.runtime_supports(gb10_rt, gb10_580)
+      and a.runtime_supports(gb10_rt, dict(gb10_580, driver_version="620.70.06"))
+      and gb10_unread["driver_version"] == "" and a.runtime_supports(gb10_rt, gb10_unread), str((gb10_580, gb10_unread)))
 
 igpu_big_gtt = {"vendor": "amd", "family": "amd-gfx1103", "render_node": "/dev/dri/renderD128", "unified": True, "memory_gib": 54.4}
 dgpu_card = {"vendor": "amd", "family": "amd-gfx1100", "render_node": "/dev/dri/renderD129", "unified": False, "memory_gib": 24.0}
@@ -708,6 +855,20 @@ check("compute_caps gates CUDA runtimes to the architectures their kernels suppo
       and not a.runtime_supports(cuda_caps_rt, {"vendor": "nvidia", "family": "nvidia-a100", "unified": False, "compute_cap": "8.0"})
       and not a.runtime_supports(cuda_caps_rt, {"vendor": "nvidia", "family": "nvidia-h100", "unified": False, "compute_cap": "9.0"})
       and not a.runtime_supports(cuda_caps_rt, {"vendor": "nvidia", "family": "nvidia-unknown", "unified": False}))
+with patch.object(a, "_nvidia_smi", return_value=["0, NVIDIA GeForce RTX 3090, 24576, 8.6, GPU-4444, 580.196.11"]):
+  rtx3090_580 = a.nvidia_gpus()[0]
+driver_rt = cuda_caps_rt
+check("CUDA runtimes stay off drivers too old to load their kernels",
+      rtx3090_580["driver_version"] == "580.196.11"
+      and not a.runtime_supports(driver_rt, rtx3090_580)
+      and a.runtime_supports(driver_rt, dict(rtx3090_580, driver_version="615.0"))
+      and a.runtime_supports(driver_rt, dict(rtx3090_580, driver_version="620.70.06"))
+      and a.runtime_supports(driver_rt, dict(rtx3090_580, driver_version=""))
+      and a.runtime_supports(dict(runtime, gpus=["nvidia-discrete"]), rtx3090_580), str(rtx3090_580))
+driver_reason = a.compatibility(SimpleNamespace(recipes={"model": dict(recipe, runtime="cuda-x86")}, runtimes={"cuda-x86": driver_rt}),
+                                "model", profile, rtx3090_580)
+check("a recipe whose runtime needs a newer driver says so",
+      driver_reason[0] is None and "needs NVIDIA driver 615 or newer, this machine has 580.196.11" in driver_reason[1], str(driver_reason))
 check("validate_runtime checks compute_caps format and requires cdi-nvidia",
       not a.validate_runtime("cuda-x86", cuda_caps_rt)
       and any("compute_caps" in e for e in a.validate_runtime("cuda-x86", dict(cuda_caps_rt, compute_caps=[])))
@@ -1279,6 +1440,59 @@ check("the pair unit starts and stops rank 1 with itself, run by the engine's ow
       f"ExecStartPre={engine} link-worker start paired" in pair_text and f"ExecStopPost=-{engine} link-worker stop paired" in pair_text
       and a.ENGINE.startswith("/") and os.path.basename(a.ENGINE) == "omarchy-local-ai", pair_text)
 check("no unit hook goes through the PATH", "/usr/bin/env" not in pair_text and f"ExecStartPost=-{engine} status --write --started paired" in pair_text)
+
+# A single-machine runtime may make files from its file set before its first start: read-only at
+# /prepared, kept per image and command beside the file set, and dropped with it.
+prep_rt = copy.deepcopy(nv_rt)
+prep_rt["prepare"] = {"command": ["/opt/prepare", "pack"], "gib": 2}
+check("a runtime with a prepare step is accepted", not a.validate_runtime("prep", prep_rt), "\n".join(a.validate_runtime("prep", prep_rt)))
+for name, mutate, fragment in (
+  ("without its size", lambda r: r["prepare"].pop("gib"), "prepare: must be"),
+  ("with another field", lambda r: r["prepare"].update(network="host"), "prepare: must be"),
+  ("that isn't a table", lambda r: r.update(prepare=["pack"]), "prepare: must be"),
+  ("with an empty command", lambda r: r["prepare"].update(command=[]), "prepare.command"),
+  ("with a control character", lambda r: r["prepare"].update(command=["a\nb"]), "prepare.command[0]"),
+  ("with a size of true", lambda r: r["prepare"].update(gib=True), "prepare.gib"),
+):
+  changed = copy.deepcopy(prep_rt)
+  mutate(changed)
+  check(f"a prepare step {name} is rejected", any(fragment in e for e in a.validate_runtime("prep", changed)), "\n".join(a.validate_runtime("prep", changed)))
+check("a paired runtime can't also have a single machine's prepare step",
+      any("pair.prepare" in e for e in a.validate_runtime("pair", dict(pair_rt, prepare=prep_rt["prepare"]))))
+prep_folder = a.rank_folder("b" * 16, 0, prep_rt)
+prep_text = a.render_container("prep", single, prep_rt, single["variant"][0], {"model": "model"}, spark, "b" * 16)
+check("prepared files are mounted read-only, on the internal network",
+      f"models/prep/{prep_folder}:/prepared:ro" in prep_text and "Network=host" not in prep_text and "link-worker" not in prep_text, prep_text)
+check("a runtime without a prepare step mounts none",
+      "/prepared" not in a.render_container("prep", single, nv_rt, single["variant"][0], {"model": "model"}, spark, "b" * 16))
+check("a new image or command prepares its own files",
+      len({prep_folder, a.rank_folder("b" * 16, 0, dict(prep_rt, image=prep_rt["image"][:-1] + "x")),
+           a.rank_folder("b" * 16, 0, dict(prep_rt, prepare={"command": ["/opt/prepare", "other"], "gib": 2}))}) == 3)
+with patch.object(a, "need_disk") as disk, patch.object(a, "stream") as streamed, patch.object(a.subprocess, "run") as ran:
+  a.prepare_setup("prep", "b" * 16, prep_rt)
+prep_argv = streamed.call_args.args[0]
+prep_dir = a.rank_dir("prep", "b" * 16, 0, runtime=prep_rt)
+check("prepare runs without network or capabilities, the file set read-only and its folder writable",
+      prep_argv[prep_argv.index("--network") + 1] == "none" and "--read-only" in prep_argv and prep_argv[prep_argv.index("--cap-drop") + 1] == "all"
+      and f"{a.fileset_dir('prep', 'b' * 16)}:/models:ro" in prep_argv and f"{prep_dir}:/prepared" in prep_argv
+      and prep_argv[-3:] == [prep_rt["image"], "/opt/prepare", "pack"], repr(prep_argv))
+check("prepare asks for the disk it fills, and stops one left running", disk.call_args.args[2] == 2 * 2**30 and ran.call_args.args[0] == ["podman", "rm", "-f", a.prepare_name("prep", 0)])
+check("a prepare container never has a server's name", not a.ID_RE.match(a.prepare_name("prep", 0)[len(a.UNIT_PREFIX):])
+      and a.ID_RE.match("prep-prepare0") and a.prepare_name("prep", 0) != a.unit_base("prep-prepare0"))
+prep_record = {"repo": "o/r", "revision": "c" * 40, "path": "m.gguf", "dest": "m.gguf", "size": 2**30, "sha256": "d" * 64, "license": "mit"}
+with patch.object(a, "download") as fetched, patch.object(a, "validate_files"), \
+     patch.object(a.shutil, "disk_usage", return_value=SimpleNamespace(free=4 * 2**30)):
+  raises("a download waits for room to prepare its files too",
+         lambda: a.materialize("prep", [prep_record], {}, after=2 * 2**30), "2.0 GiB to prepare them")
+  check("nothing is downloaded without that room", not fetched.called)
+os.makedirs(a.fileset_dir("prep", "b" * 16), exist_ok=True)
+os.makedirs(a.fileset_dir("prep", "b" * 16) + ".0123456789ab.rank0", exist_ok=True)
+with patch.object(a, "load_model", return_value={"runtime": prep_rt}):
+  a.prune_filesets("prep", "b" * 16)
+check("pruning keeps the current prepared files and drops an older image's",
+      sorted(os.listdir(os.path.dirname(prep_dir))) == sorted(["b" * 16, prep_folder]), repr(os.listdir(os.path.dirname(prep_dir))))
+a.shutil.rmtree(os.path.dirname(prep_dir))
+
 # Units an older engine wrote reach it through Omarchy's wrapper on the PATH, or by another engine's
 # path, such as a checkout's; refresh and start point them at the engine running.
 a.write_atomic(a.models_dir() + "/paired.json", "{}")
@@ -1433,7 +1647,8 @@ for name in ("c" * 16, "c" * 16 + ".rank0", "d" * 16, "d" * 16 + ".rank0"):
   (base / name).mkdir(parents=True)
 a.prune_filesets("keep", "c" * 16)
 check("pruning keeps a file set's rank inputs and drops the others'", sorted(p.name for p in base.iterdir()) == ["c" * 16, "c" * 16 + ".rank0"])
-with patch.object(a, "platform_name", return_value="aarch64-gb10"), patch.object(a, "amd_gpus", side_effect=lambda: []), patch.object(a, "intel_gpus", return_value=[]):
+with patch.object(a, "platform_name", return_value="aarch64-gb10"), patch.object(a, "amd_gpus", side_effect=lambda: []), patch.object(a, "intel_gpus", return_value=[]), \
+     patch.object(a, "_nvidia_smi", return_value=[]):
   check("no pair without a record of one", "pair" not in a.machine_profile())
   Path(a.pair_path()).parent.mkdir(parents=True, exist_ok=True)
   Path(a.pair_path()).write_text(json.dumps({"peer": "10.99.0.2", "host": "spark2", "home": "/home/u", "ram_gib": 121.9}))
@@ -1864,7 +2079,8 @@ def sync_while_locked():
   raise OSError("read-only")
 with patch.object(a, "status_record", return_value={"models": {}, "share_error": ""}), patch.object(a, "publish_shares"), patch.object(a, "sync_pi_extension", side_effect=sync_while_locked) as sync:
   check("a status write syncs pi's extension under its lock and survives it failing", "models" in a.write_status(a.load_catalog(), profile) and sync.called)
-check("agents default to a 16k reply cap", a.max_output_tokens({"recipe": recipe, "variant": {"ctx": 131072}}) == 16384)
+check("agents default to a 64k reply cap, room for a thinking model at high effort", a.max_output_tokens({"recipe": recipe, "variant": {"ctx": 131072}}) == 65536)
+check("the default reply cap never exceeds the context", a.max_output_tokens({"recipe": recipe, "variant": {"ctx": 32768}}) == 32768)
 capped = {**copy.deepcopy(recipe), "server": {"args": ["--max-tokens", "32768", "--vision"]}}
 check("agents get the server's reply cap", a.max_output_tokens({"recipe": capped, "variant": {"ctx": 131072}}) == 32768)
 check("a variant's reply cap counts too", a.max_output_tokens({"recipe": recipe, "variant": {"ctx": 131072, "args": ["--max-tokens=65536"]}}) == 65536)
@@ -2082,6 +2298,62 @@ with patch.object(a.time, "sleep"), patch.object(a, "hf_token", return_value="")
 check("a download resumes from the origin when a mirror ignores the Range header",
       asked == [f"bytes={5 * step}-", f"bytes={7 * step}-"] and Path(a.fileset_dir("resume", resumed_set), "m.gguf").read_bytes() == whole, repr(asked))
 
+# Destinations sharing a digest use one download and one staging file.
+shared_bytes = b"shared-staging-fixture-" * 1024
+shared_sha = hashlib.sha256(shared_bytes).hexdigest()
+dup_a = {"repo": "o/a", "revision": "1" * 40, "path": "a.bin", "dest": "a/shared.bin", "size": len(shared_bytes), "sha256": shared_sha, "license": "apache-2.0"}
+dup_b = {"repo": "o/b", "revision": "2" * 40, "path": "b.bin", "dest": "b/shared.bin", "size": len(shared_bytes), "sha256": shared_sha, "license": "apache-2.0"}
+shared_hits = []
+def serve_shared(request, timeout=None):
+  shared_hits.append((request.full_url, request.get_header("Range")))
+  return Body(shared_bytes)
+a.begin_installing("shared-single", {"name": "Shared Single"})
+single_prog = a.Progress(rid="shared-single")
+shared_runtime = {"image": "ghcr.io/example/img"}
+shared_manifest = {"image": shared_runtime["image"], "recipe": {}}
+shared_recipe = {"artifacts": [{"repo": dup_a["repo"]}, {"repo": dup_b["repo"]}]}
+with patch.object(a.time, "sleep"), patch.object(a, "hf_token", return_value=""), \
+     patch.object(a, "build_artifacts", return_value=([dup_a, dup_b], {})), \
+     patch.object(a._SAFE_OPENER, "open", side_effect=serve_shared), \
+     patch.object(a.shutil, "disk_usage", return_value=SimpleNamespace(free=2 * 2**30 + len(shared_bytes))):
+  check("update estimate counts a missing shared blob once",
+        a.update_download_bytes(shared_manifest, shared_recipe, shared_runtime) == len(shared_bytes))
+  single_fs = a.materialize("shared-single", [dup_a, dup_b], {}, progress=single_prog)
+  check("update estimate omits a shared blob already in the store",
+        a.update_download_bytes(shared_manifest, shared_recipe, shared_runtime) == 0)
+single_inst = a.load_installing("shared-single")
+a.clear_installing("shared-single")
+out_a = Path(a.fileset_dir("shared-single", single_fs), "a/shared.bin")
+out_b = Path(a.fileset_dir("shared-single", single_fs), "b/shared.bin")
+check("materialize deduplicates destinations sharing a digest into one download and one space/progress share",
+      len(shared_hits) == 1
+      and single_prog.total == len(shared_bytes)
+      and single_prog.done == len(shared_bytes)
+      and single_inst["partials"] == [shared_sha + ".part"]
+      and out_a.read_bytes() == shared_bytes and out_b.read_bytes() == shared_bytes
+      and out_a.stat().st_ino == out_b.stat().st_ino
+      and not Path(a.partial_path(dup_a)).exists(),
+      f"hits={len(shared_hits)} total={single_prog.total} done={single_prog.done} partials={single_inst.get('partials')}")
+
+# A seed may contain either destination, or both as hardlinks from an earlier fileset.
+for both in (False, True):
+  os.unlink(a.blob_path(dup_a))
+  with tempfile.TemporaryDirectory() as seed_dir:
+    seed_b = Path(seed_dir, dup_b["dest"])
+    seed_b.parent.mkdir(parents=True)
+    seed_b.write_bytes(shared_bytes)
+    if both:
+      seed_a = Path(seed_dir, dup_a["dest"])
+      seed_a.parent.mkdir(parents=True)
+      os.link(seed_b, seed_a)
+    seed_rid = "shared-seed-both" if both else "shared-seed-second"
+    with patch.object(a._SAFE_OPENER, "open", side_effect=AssertionError("seed should prevent network fetch")):
+      seeded_fs = a.materialize(seed_rid, [dup_a, dup_b], {}, seed_dir=seed_dir)
+    seed_output = Path(a.fileset_dir(seed_rid, seeded_fs))
+    check(f"materialize adopts a shared seed with {'both destinations' if both else 'only the second destination'}",
+          (seed_output / dup_a["dest"]).read_bytes() == shared_bytes
+          and (seed_output / dup_a["dest"]).stat().st_ino == (seed_output / dup_b["dest"]).stat().st_ino)
+
 # Pre-sizing the runtime image reserves its download and unpack share upfront, skipped
 # layers don't spike download speed, and unpacking advances the bar without faking speed.
 planned = a.Progress()
@@ -2187,7 +2459,7 @@ with tempfile.TemporaryDirectory() as fake_overlay:
 # _use_setup pulls the runtime image in parallel with missing weight downloads, and cancels the sibling on failure.
 missing_file = [{"repo": "org/m", "revision": "a" * 40, "path": "model.gguf", "dest": "model.gguf", "size": 1024, "sha256": "c" * 64, "license": "mit"}]
 barrier = threading.Barrier(2, timeout=3)
-def par_materialize(rid_, files_, roles_, seed_, prog_, cancel=None):
+def par_materialize(rid_, files_, roles_, seed_, prog_, cancel=None, after=0):
   barrier.wait()
   return "a" * 16
 def par_ensure_image(img_, prog_, expected_layers=None, rid=None, cancel=None):
@@ -2197,9 +2469,24 @@ with patch.object(a, "load_catalog", return_value=cat), patch.object(a, "machine
   check("_use_setup runs weight downloads and runtime image pull concurrently", a.cmd_use([rid]) == 0)
 a.clear_installing(rid)
 
+# Setting up a model whose runtime prepares files asks for their room before the download, less what an earlier try wrote.
+prep_rt_id = cat.recipes[rid]["runtime"]
+prep_recipe_rt = dict(cat.runtimes[prep_rt_id], prepare={"command": ["/opt/prepare"], "gib": 3})
+for layers, how in (({"aaaaaaaaaaaa": 512}, "beside the image pull"), (None, "before the image pull")):
+  for wrote in (0, 1024):
+    prep_part = Path(a.rank_dir(rid, a.fileset_id(missing_file), 0, runtime=prep_recipe_rt))
+    if wrote:
+      prep_part.mkdir(parents=True, exist_ok=True)
+      (prep_part / "table").write_bytes(b"x" * wrote)
+    with patch.dict(cat.runtimes, {prep_rt_id: prep_recipe_rt}), patch.object(a, "load_catalog", return_value=cat), patch.object(a, "machine_profile", return_value=profile), patch.object(a, "compatibility", return_value=(variant, "")), patch.object(a, "load_model", return_value=None), patch.object(a, "preflight"), patch.object(a, "build_artifacts", return_value=(missing_file, {"model": "model.gguf"})), patch.object(a, "expected_image_layers", return_value=layers), patch.object(a, "ensure_image"), patch.object(a, "write_status"), patch.object(a, "materialize", side_effect=a.LocalError("stop here")) as asked:
+      raises(f"setup reaches the download {how}, {wrote} bytes prepared", lambda: a.cmd_use([rid]), "stop here")
+    check(f"the download {how} leaves room to prepare, {wrote} bytes prepared", asked.call_args.kwargs.get("after") == 3 * 2**30 - wrote, repr(asked.call_args))
+    a.clear_installing(rid)
+  shutil.rmtree(prep_part)
+
 # If weights fail during a parallel setup, the runtime image pull is cancelled and the weights error surfaces.
 img_saw_cancel = threading.Event()
-def fail_weights(rid_, files_, roles_, seed_, prog_, cancel=None):
+def fail_weights(rid_, files_, roles_, seed_, prog_, cancel=None, after=0):
   raise a.LocalError("HF exploded")
 def wait_cancel_img(img_, prog_, expected_layers=None, rid=None, cancel=None):
   if cancel and cancel.wait(3):
@@ -2212,7 +2499,7 @@ a.clear_installing(rid)
 
 # If the image pull fails during a parallel setup, weights are cancelled and the pull error surfaces.
 weights_saw_cancel = threading.Event()
-def wait_cancel_weights(rid_, files_, roles_, seed_, prog_, cancel=None):
+def wait_cancel_weights(rid_, files_, roles_, seed_, prog_, cancel=None, after=0):
   if cancel and cancel.wait(3):
     weights_saw_cancel.set()
     raise a._Cancelled()
@@ -2911,8 +3198,44 @@ for machine, host in (("x86_64", "x86"), ("aarch64", "aarch64")):
   with patch.object(a.platform, "machine", return_value=machine):
     offered = {row["id"] for row in a.recipe_listing(offload_catalog, offload_profile, experimental=True)
                if row["available"] and row["id"] in offload_ids}
+    if machine == "x86_64":
+      text_pick, text_variant, _, _ = a.resolve_best(offload_catalog, offload_profile)
+      check("the RTX 4090 selects Muse Glimmer 1.5 with its full window for text",
+            text_pick == "muse-glimmer-1.5-30b-llamacpp-cuda-x86" and text_variant["ctx"] == 262144, repr((text_pick, text_variant)))
+      voice_pick, voice_variant, _, _ = a.resolve_best(offload_catalog, offload_profile, field="voice_brains")
+      check("the RTX 4090 selects the 128K Inkling offload Voice preset",
+            voice_pick == "inkling-2-mini-llamacpp-cuda-offload" and voice_variant["ctx"] == 131072
+            and a.voice_brain_recommendations(offload_catalog, offload_profile) == [voice_pick])
   check(f"CUDA expert offload availability follows the host architecture on {machine}",
         offered == (offload_ids if machine == "x86_64" else set()), repr(offered))
+
+arc_voice_gpu = {"vendor": "intel", "family": "intel-arc-b390", "unified": True,
+                 "memory_gib": 22.9, "max_memory_gib": 22.9}
+arc_voice_profile = {"platform": "x86", "ram_gib": 30.9, "ram_class": 32, "gpus": [arc_voice_gpu]}
+arc_voice_ids = ["qwen4-35b-a3b-iq3s-64k-llamacpp-arc", "inkling-2-mini-iq3s-64k-llamacpp-arc"]
+with patch.object(a.platform, "machine", return_value="x86_64"):
+  arc_voice_pick, arc_voice_variant, _, _ = a.resolve_best(offload_catalog, arc_voice_profile, field="voice_brains")
+  check("32 GB Arc B390 recommends both tested Voice brains in first-clause order",
+        arc_voice_pick == arc_voice_ids[0] and arc_voice_variant["ctx"] == 65536
+        and a.voice_brain_recommendations(offload_catalog, arc_voice_profile) == arc_voice_ids)
+  arc_picker = {row["id"] for row in a.recipe_listing(offload_catalog, arc_voice_profile) if row["available"]}
+  check("32 GB Arc B390 keeps standard Inkling in the picker with a bounded Voice fallback",
+        "inkling-2-mini-llamacpp" in arc_picker and arc_voice_ids[1] not in arc_picker)
+  larger_arc_gpu = dict(arc_voice_gpu, memory_gib=96, max_memory_gib=96)
+  larger_arc_profile = dict(arc_voice_profile, ram_gib=128, ram_class=128, gpus=[larger_arc_gpu])
+  arc_text_pick, arc_text_variant, _, _ = a.resolve_best(offload_catalog, arc_voice_profile)
+  check("32 GB Arc B390 leads text with Glimmer at 64K",
+        arc_text_pick == "muse-glimmer-1.5-30b-64k-llamacpp-arc" and arc_text_variant["ctx"] == 65536,
+        repr((arc_text_pick, arc_text_variant)))
+  check("128 GB Arc B390 leads text with Glimmer, then Inkling",
+        a.match_class(offload_catalog.best, larger_arc_profile, larger_arc_gpu)["recipes"]
+        == ["muse-glimmer-1.5-30b-64k-llamacpp-arc", "inkling-2-mini-llamacpp"]
+        and a.voice_brain_recommendations(offload_catalog, larger_arc_profile) == [])
+  arc_listing = {row["id"]: row for row in a.recipe_listing(offload_catalog, larger_arc_profile) if row["available"]}
+  long_arc_qwen = "qwen4-35b-a3b-llamacpp"
+  check("128 GB Arc B390 lists both Qwen4 builds",
+        arc_listing.get(arc_voice_ids[0], {}).get("context") == 65536
+        and arc_listing.get(long_arc_qwen, {}).get("context") == 262144)
 
 # An experimental recipe is kept for trying by name: listed once set up or when asked for, never recommended.
 trial = dict(copy.deepcopy(recipe), experimental=True)
@@ -3026,7 +3349,8 @@ with patch.object(a, "resolve_model", return_value=dict(voice_manifest, gpu=gpu[
      patch.object(a, "unit_active", return_value=False), patch.object(a, "unit_props", return_value={"ActiveState": "inactive"}), \
      patch.object(a, "stop_requested", side_effect=[False, False, True]) as stopping, \
      patch.object(a, "clear_error"), patch.object(a, "evict_idle_weights"), patch.object(a, "repair_unit_hooks"), \
-     patch.object(a, "check_headroom", return_value=(24, 24)), patch.object(a, "peer_free_gib"), \
+     patch.object(a, "free_memory", return_value=(24, 24)), patch.object(a, "check_headroom", return_value=(24, 24)), \
+     patch.object(a, "peer_free_gib"), \
      patch.object(a, "write_status"), patch.object(a, "systemctl") as start_voice_unit:
   result = a._start(voice_reuse, brain_catalog, profile)
 check("Voice honors a stop immediately before submitting its start job",
@@ -3226,6 +3550,62 @@ for name, answers, message in (("that answers without the key", [(200, found)], 
                                ("that lists no models", [(401, b""), (200, b"not json")], "found no lm, embedding, dit, vae model")):
   with patch.object(a, "http_status", side_effect=answers):
     raises(f"an ace-server {name} is refused", lambda: a.post_start_checks("song", "test-key", ace_rt), message)
+
+# The catalog's ACE-Step Vulkan recipe uses 256-frame VAE tiles on unified GPUs (to stay within
+# amdgpu's compute ring timeout on APUs like Radeon 780M / 860M) while discrete cards take the
+# discrete variant without --vae-chunk.
+ace_cat = a.load_catalog_dir(os.environ["ENGINE_ROOT"])
+ace_errors = ace_cat.errors()
+check("catalog validates with ACE-Step unified VAE chunk override", not ace_errors, "\n".join(ace_errors))
+ace_rid = "ace-step-1.5-turbo-acestep"
+ace_recipe = ace_cat.recipes[ace_rid]
+ace_runtime = ace_cat.runtimes[ace_recipe["runtime"]]
+ace_roles = {"model": "acestep"}
+for unified_name, unified_gpu in (
+  ("Radeon 780M (amd-gfx1103)",
+   {"vendor": "amd", "family": "amd-gfx1103", "render_node": "/dev/dri/renderD128",
+    "vram_gib": 0.5, "gtt_gib": 22.63, "unified": True, "memory_gib": 23.13, "max_memory_gib": 24.5, "sysfs": ""}),
+  ("Strix Point (amd-strix-point)",
+   {"vendor": "amd", "family": "amd-strix-point", "render_node": "/dev/dri/renderD128",
+    "vram_gib": 0.5, "gtt_gib": 22.63, "unified": True, "memory_gib": 23.13, "max_memory_gib": 24.5, "sysfs": ""}),
+):
+  unified_profile = {"platform": "x86", "ram_class": 32, "ram_gib": 31.5, "gpus": [unified_gpu]}
+  ace_uv, ace_ureason = a.compatibility(ace_cat, ace_rid, unified_profile, unified_gpu)
+  check(f"{unified_name} picks the unified ACE-Step variant with --vae-chunk 256",
+        ace_uv is not None and not ace_ureason and not a.discrete_variant(ace_uv)
+        and ace_uv.get("args") == ["--vae-chunk", "256"],
+        repr((ace_uv, ace_ureason)))
+  _, ace_uargv, _, _ = a.server_invocation(ace_runtime, ace_recipe, ace_uv, ace_roles, ace_rid)
+  check(f"{unified_name} passes --vae-chunk 256 to ace-server",
+        ace_uargv == ["ace-server", "--host", "0.0.0.0", "--port", "8085", "--models", "/models/acestep", "--vae-chunk", "256"],
+        repr(ace_uargv))
+  ace_uunit = a.render_container(ace_rid, ace_recipe, ace_runtime, ace_uv, ace_roles, unified_gpu, "a" * 16)
+  ace_uexec = next((line for line in ace_uunit.splitlines() if line.startswith("Exec=")), "")
+  check(f"{unified_name} Quadlet Exec line includes --vae-chunk 256",
+        '"--vae-chunk" "256"' in ace_uexec, repr(ace_uexec))
+rx_gpu = {"vendor": "amd", "family": "amd-gfx1200", "render_node": "/dev/dri/renderD128",
+          "vram_gib": 15.92, "gtt_gib": 0, "unified": False, "memory_gib": 15.92,
+          "max_memory_gib": 15.92, "vram_class": 16, "sysfs": ""}
+rx_profile = {"platform": "x86", "ram_class": 32, "ram_gib": 32.0, "gpus": [rx_gpu]}
+ace_dv, ace_dreason = a.compatibility(ace_cat, ace_rid, rx_profile, rx_gpu)
+check("RX 9060 XT (amd-gfx1200) picks the discrete ACE-Step variant without --vae-chunk",
+      ace_dv is not None and not ace_dreason and a.discrete_variant(ace_dv) and "args" not in ace_dv,
+      repr((ace_dv, ace_dreason)))
+_, ace_dargv, _, _ = a.server_invocation(ace_runtime, ace_recipe, ace_dv, ace_roles, ace_rid)
+check("RX 9060 XT runs ace-server without --vae-chunk 256",
+      ace_dargv == ["ace-server", "--host", "0.0.0.0", "--port", "8085", "--models", "/models/acestep"]
+      and "--vae-chunk" not in ace_dargv,
+      repr(ace_dargv))
+ace_dunit = a.render_container(ace_rid, ace_recipe, ace_runtime, ace_dv, ace_roles, rx_gpu, "a" * 16)
+ace_dexec = next((line for line in ace_dunit.splitlines() if line.startswith("Exec=")), "")
+check("RX 9060 XT Quadlet Exec line omits --vae-chunk",
+      ace_dexec.startswith('Exec="ace-server"') and "--vae-chunk" not in ace_dexec,
+      repr(ace_dexec))
+small_vram_gpu = dict(rx_gpu, vram_gib=6.0, memory_gib=6.0, max_memory_gib=6.0, vram_class=8)
+check("ACE-Step variants do not cross over between discrete and unified GPUs when memory falls short",
+      a.pick_variant(ace_recipe, dict(rx_profile, ram_gib=10.0), rx_gpu)[0] is None
+      and a.pick_variant(ace_recipe, dict(rx_profile, gpus=[small_vram_gpu]), small_vram_gpu)[0] is None
+      and a.pick_variant(ace_recipe, dict(unified_profile, ram_gib=14.0), unified_gpu)[0] is None)
 
 # Stable Audio 3 music runtime: api = "sa3" checks /props for dit, decoder, text_encoder, tokenizer,
 # and vocals = false marks an instrumental-only music recipe.
@@ -3462,15 +3842,21 @@ with tempfile.TemporaryDirectory() as evidence:
   run_validation = lambda: a.validate_best(best_da, {"danish-cpu": localized_cpu}, evidence, {"voice-lite": voice_rt})
   check("a localized recommendation needs spoken-language evidence", any("spoken-language" in e for e in run_validation()))
   lid_evidence = (
-    f'recipe = "danish-cpu"\nimage = "{voice_rt["image"]}"\n'
+    f'recipe = "danish-cpu"\nimage = "{voice_rt["image"]}"\nmeasured_at = "2026-12-14"\n'
     '[machine]\ngpu = "cpu"\n'
     '[voice]\nlanguage = "da"\nlanguage_id_model = "speechbrain/lang-id-voxlingua107-ecapa@0253049ae131d6a4be1c4f0d8b0ff483a0f8c8e9"\n'
     'language_id_unit = "reply"\nlanguage_id_checked = 8\nlanguage_id_matching = 8\n'
+    '[recognition]\ndataset = "google/fleurs@86d16aee3bf3cff25a23a354882b8e36a721f9b1/da_dk/test-00000-of-00001.parquet"\n'
+    'utterances = 930\nword_error_rate = 0.15\nfinal_p50_ms = 802.2\nfinal_p90_ms = 954.9\n'
     + "".join(f'[[artifacts]]\nrepo = "{pin["repo"]}"\nrevision = "{pin["revision"]}"\n'
               for pin in localized_cpu["artifacts"])
   )
   evidence_path.write_text(lid_evidence)
   check("a localized recommendation accepts matching evidence", not run_validation())
+  evidence_path.write_text(lid_evidence.replace('utterances = 930', 'utterances = 929'))
+  check("the historical Danish exception requires its complete dataset evidence", bool(run_validation()))
+  evidence_path.write_text(lid_evidence.replace('word_error_rate = 0.15', 'word_error_rate = nan'))
+  check("the historical Danish exception requires valid recognition results", bool(run_validation()))
   evidence_path.write_text(lid_evidence.replace("matching = 8", "matching = 7"))
   check("a localized recommendation requires every checked sample to match",
         any("spoken-language" in e for e in run_validation()))
@@ -3478,6 +3864,22 @@ with tempfile.TemporaryDirectory() as evidence:
   check("language evidence must match the recipe's weights", any("spoken-language" in e for e in run_validation()))
   evidence_path.write_text(lid_evidence.replace('language_id_unit = "reply"', 'language_id_unit = "clause"'))
   check("language evidence classifies complete replies", any("spoken-language" in e for e in run_validation()))
+  localized_ar = dict(localized_cpu, voice_languages=["ar"])
+  best_ar = {"class": [{"gpu": "cpu", "ram_class": 32, "voice": {"ar": ["arabic-cpu"]}}]}
+  check_ar = lambda: a.validate_best(best_ar, {"arabic-cpu": localized_ar}, evidence, {"voice-lite": voice_rt})
+  ar_lid = lid_evidence.replace('"danish-cpu"', '"arabic-cpu"').replace('language = "da"', 'language = "ar"')
+  evidence_path.write_text(ar_lid)
+  check("a new spoken recommendation also requires recognition and round-trip evidence", bool(check_ar()))
+  split, samples, digest = a.VOICE_FLEURS_TEST["ar"]
+  ar_evidence = ar_lid.replace('[voice]\n',
+    '[voice]\nspeech_available = true\n'
+    f'stt_split = "{split}"\nstt_samples = {samples}\nstt_revision = "{a.VOICE_FLEURS_REVISION}"\n'
+    f'stt_sha256 = "{digest}"\nstt_metric = "wer"\nstt_error = 0.15\nstt_p50_ms = 340.0\nstt_p90_ms = 520.0\n'
+    'roundtrip_metric = "wer"\nroundtrip_error = 0.2\n')
+  evidence_path.write_text(ar_evidence)
+  check("a spoken recommendation accepts pinned recognition and complete reply evidence", not check_ar())
+  evidence_path.write_text(ar_evidence.replace('roundtrip_error = 0.2', 'roundtrip_error = nan'))
+  check("a spoken recommendation rejects invalid round-trip evidence", bool(check_ar()))
 recognition_recipe = dict(voice_rec, runtime="voice-recognition", voice_languages=["ja"], artifacts=voice_rec["artifacts"][:2])
 recognition_best = {"class": [{"gpu": "cpu", "ram_class": 32, "voice": {"ja": ["whisper-recognition"]}}]}
 with tempfile.TemporaryDirectory() as evidence:
@@ -3571,7 +3973,7 @@ def run_fresh_drop(use_argv, target_rid, after_vram, before_vram=15.5, held_vram
       os.unlink(path)
   vram_now = [before_vram]
   written_units = []
-  def fake_materialize(rid_arg, files_arg, roles_arg, seed_arg, progress_arg, cancel=None):
+  def fake_materialize(rid_arg, files_arg, roles_arg, seed_arg, progress_arg, cancel=None, after=0):
     vram_now[0] = after_vram
     return "d" * 16
   with a.contextlib.ExitStack() as stack:

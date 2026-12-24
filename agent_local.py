@@ -52,6 +52,8 @@ KEY_FILE = "/tmp/omarchy-local-api-key"
 KEY_ENV = "OMARCHY_LOCAL_KEY"
 KEY_PLACEHOLDER = "@OMARCHY_LOCAL_KEY@"
 RESERVE_GIB = 8
+N1X_MIN_RESERVE_GIB = 6
+TINY_RESERVE_GIB = 6
 # Recipes left out of the listings and the recommendations: kept for trying by name, or no longer offered.
 HIDDEN_FLAGS = ("experimental", "retired")
 # This engine's own entry script, which the units and detached setups it writes run by path.
@@ -96,7 +98,7 @@ if ! log=$(limine-mkinitcpio 2>&1) || grep -q 'mkinitcpio failed for kernel' <<<
   exit 1
 fi
 """
-RAM_CLASSES = (32, 64, 96, 128, 192, 256, 512)
+RAM_CLASSES = (32, 48, 64, 96, 128, 192, 256, 512)
 VRAM_CLASSES = (8, 10, 12, 16, 24, 32, 48, 80, 96)
 STANDARD_INPUTS = ("model", "draft", "text_encoder", "vae", "audio_vae", "lora", "ctx", "alias", "key", "temperature", "top_p", "top_k")
 # The files a recipe's artifacts can name, each reaching the server through the runtime input of
@@ -113,6 +115,39 @@ BEST_USES = {**BEST_FIELDS, "voice-brain": "voice_brains"}
 VOICE_LANGUAGE_RE = re.compile(r"[a-z]{2,3}(?:-[A-Z]{2})?")
 # FLEURS parquet configuration, test row count, and LFS SHA-256 at the pinned revision.
 VOICE_FLEURS_TEST = {
+  "ar": ("ar_eg", 428, "3386d58ff9619c2b1395dcaed0a476363fae15420bc68b7ca4870cffdff9936d"),
+  "bg": ("bg_bg", 658, "add62dde8f667a27f31043d2cae4930e2ea70784783cf61dc271c6b18444c78d"),
+  "bn": ("bn_in", 920, "7193d9b9c3c28add1e4c5ceac84805dba57d6fcd34772e16a76e26a5309443a7"),
+  "ca": ("ca_es", 940, "f2498800706a5c3420058d37db51f3ccc63d5f8486f475d08c847af8b110041b"),
+  "cs": ("cs_cz", 723, "c1ee814b2a5461cd5f87e0a68c522968447b0a5f358ee87d4d149f0434311456"),
+  "el": ("el_gr", 650, "11000f96d937817a47de27343ee0fa816302ed11c3b3329b11137fce0c086d0a"),
+  "et": ("et_ee", 893, "e96286608c13c469a7045d0db2e91a3ebf325ae1e0f47243862fd1b581a530a7"),
+  "fa": ("fa_ir", 871, "e8982e2e5bb7c505c90aed9c5dde5c533076f6b74d1104d250cfc1ae7cb02a36"),
+  "fi": ("fi_fi", 918, "1ebca1177f39a6b5a476ab36b4a250ba29ec0edc32d4737293fc3510ae88d859"),
+  "fil": ("fil_ph", 964, "cf89a30f324ca7c10dcc3d768d24c21966d7c9d66e1e9bc687237413e1cd88e8"),
+  "ga": ("ga_ie", 842, "eeaeba91133348775c1cb93898948cdb07c48343689cf30149ed68054cffa11c"),
+  "he": ("he_il", 792, "a02a744c016aa48289cfc50368e88ed3762df12ccfb330a3b53668db718fdace"),
+  "hi": ("hi_in", 418, "8a0be26c5584c1478233a6f47fb90275c713f72565327ea1da76c9f1cd5dd38b"),
+  "hr": ("hr_hr", 914, "637904a6c94ff0486accffaac28a757a5f5a4d22dbf797be23efb11f92c18251"),
+  "hu": ("hu_hu", 905, "6917a16373dcddd900aebe82e93a49ad3d4548b170d9c714f6f6914fcad34723"),
+  "id": ("id_id", 687, "910017ff324772fdd6fac9c859255b867d90066f098d2b5db6dbab6c530dd7d8"),
+  "is": ("is_is", 46, "e99b8cb31b8cd77b61f1e0e9f7d1f632b13f6c0067dfb54d966fb66be864968c"),
+  "lt": ("lt_lt", 986, "2675b6ad121384ff1a6e913937b9f6dcb2fa275058f4c788d33a3670909bb95d"),
+  "lv": ("lv_lv", 851, "ec808603d8be00cf6cfcea9b55b85a6a28e7724041945692083596a2c39196b4"),
+  "ms": ("ms_my", 749, "e5ed76b594a003367c1999b58217c63d94620eb4bd7493b25179e995d7f534a8"),
+  "ro": ("ro_ro", 883, "7261a11a2aff1ddb2c447b4512eed3368b973ad92ffd586ef38b0c0529e63aef"),
+  "ru": ("ru_ru", 775, "1e5bbee150c05a219c6c318e95d765886d34b4d179e8ab06dbecdb2791ac9a5d"),
+  "sk": ("sk_sk", 792, "8265c95f508b86af5bc225863c592526045a077afad0522e202577860b32e262"),
+  "sl": ("sl_si", 834, "31762cee19d49e36d13ac0b70ebe2dc9ef240b9aea0f80d870d1e75ea1036707"),
+  "sr": ("sr_rs", 700, "f571e333eb716705f4ecabae363c0190a85814c52b4b782a9b9c36c5d98ff9db"),
+  "sw": ("sw_ke", 487, "259850cf7924563885fe8dd7ed459b231b63b65e5f8d63f7cfb37d73d9341293"),
+  "ta": ("ta_in", 591, "6a0ca70812792cb075e20ecef7b69aac173af5f1f4ae37d3a42c58e219ea4bb6"),
+  "th": ("th_th", 1021, "9a7223b0678bf9ce9bf0a716a0e703cceecb0bbb7fe6093c84a1a046b723a802"),
+  "tr": ("tr_tr", 743, "ced63953ed29a51ae618fffb03125c04bdf2b14ea461ccea503406cc61f94d3d"),
+  "uk": ("uk_ua", 750, "6b495a04bc8c630f978f6e3ec071bd08d00958ea7bce524eec90a0b5105b1049"),
+  "ur": ("ur_pk", 299, "0f91bf4eff7ab888a26b6a439b3571ed7422afdba308882eccde940fcacf938b"),
+  "uz": ("uz_uz", 862, "4772b17310b5cd0494d9f33a19140288ea13bad1c44fd8833aca4069b1e8ec07"),
+  "vi": ("vi_vn", 857, "65325be18bef84bb97b5bad1145958ae752919bb0b6696e7cfa8409ef5c46c77"),
   "de": ("de_de", 862, "3b40c214cabd603f1ddbf3da0499f7780975d6c56b75240f07a8990dbb7a6c07"),
   "en": ("en_us", 647, "6428a4d04d3aac29e16b45e039bb1470a8bd7aa334cf92f7984c9c520d1f234d"),
   "es": ("es_419", 908, "f1e8b7f6eecb91d16b79d91bc1838d8b0e5ebc0b37b317e2b58eb8694c64d3c0"),
@@ -541,11 +576,12 @@ def _nvidia_smi(query, device=None):
 
 def nvidia_gpus():
   gpus = []
-  for line in _nvidia_smi("index,name,memory.total,compute_cap,uuid"):
+  for line in _nvidia_smi("index,name,memory.total,compute_cap,uuid,driver_version"):
     parts = [part.strip() for part in line.split(",")]
     if len(parts) < 5:
       continue
     index, name, total_mib, compute_cap, uuid = parts[:5]
+    driver = parts[5] if len(parts) > 5 else ""
     try:
       vram_gib = round(float(total_mib) / 1024, 2)
     except ValueError:
@@ -563,6 +599,7 @@ def nvidia_gpus():
       "max_memory_gib": vram_gib,
       "vram_class": vram_class(vram_gib),
       "compute_cap": compute_cap,
+      "driver_version": driver,
       "nvidia_index": index,
       "nvidia_uuid": uuid,
       "sysfs": "",
@@ -619,21 +656,26 @@ def _uma_vram_gib(gpu):
   return 0
 
 
-def gpu_memory_ceiling_gib(gpu, ram_gib):
+def desktop_reserve_gib(tiny):
+  """The RAM no model may count on: less in Tiny, which runs Hyprland alone."""
+  return TINY_RESERVE_GIB if tiny else RESERVE_GIB
+
+
+def gpu_memory_ceiling_gib(gpu, ram_gib, tiny=False):
   """The most memory this GPU can be given to address: a unified AMD GPU's cap can rise to its
   BIOS UMA carve-out plus all of Linux-visible RAM but the desktop's reserve (since BIOS carves
   UMA VRAM out before Linux computes MemTotal, so vram_gib and GTT are disjoint), an Intel one's
   to the three quarters Mesa lets it address (xe sizes its own share at all of RAM, so the
   kernel's page limit is all that holds it lower), any other GPU has what it has."""
   if gpu["vendor"] == "amd" and gpu.get("unified"):
-    return round(max(gpu["memory_gib"], _uma_vram_gib(gpu) + max(0, ram_gib - RESERVE_GIB)), 2)
+    return round(max(gpu["memory_gib"], _uma_vram_gib(gpu) + max(0, ram_gib - desktop_reserve_gib(tiny))), 2)
   if gpu["vendor"] == "intel" and gpu.get("unified"):
-    return round(max(gpu["memory_gib"], min(ram_gib * INTEL_MEMORY_SHARE, ram_gib - RESERVE_GIB)), 2)
+    return round(max(gpu["memory_gib"], min(ram_gib * INTEL_MEMORY_SHARE, ram_gib - desktop_reserve_gib(tiny))), 2)
   return gpu["memory_gib"]
 
 
-def gpu_pages_limit(ram_bytes):
-  return max(0, ram_bytes - RESERVE_GIB * 2**30) // os.sysconf("SC_PAGE_SIZE")
+def gpu_pages_limit(ram_bytes, tiny=False):
+  return max(0, ram_bytes - desktop_reserve_gib(tiny) * 2**30) // os.sysconf("SC_PAGE_SIZE")
 
 
 def pending_pages_limit():
@@ -668,7 +710,7 @@ def raise_gpu_memory(variant, gpu, detach=False):
     return
   if variant["peak_gpu_gib"] <= gpu["memory_gib"] or variant["peak_gpu_gib"] > gpu.get("max_memory_gib", gpu["memory_gib"]):
     return
-  pages = gpu_pages_limit(meminfo().get("MemTotal", 0))
+  pages = gpu_pages_limit(meminfo().get("MemTotal", 0), tiny_session())
   limit_gib = gib(pages * os.sysconf("SC_PAGE_SIZE")) + _uma_vram_gib(gpu)
   if int(_read(TTM_PAGES_LIMIT, "0") or 0) >= pages:
     hint = ": amdgpu.gttsize on the kernel command line may be holding it lower" if gpu["vendor"] == "amd" else ""
@@ -687,11 +729,16 @@ def raise_gpu_memory(variant, gpu, detach=False):
     raise LocalError("Couldn't raise the GPU memory limit (see above)")
 
 
-def ram_class(ram_gib):
+def ram_class(ram_gib, *, spark=False):
   for size in RAM_CLASSES:
-    if ram_gib <= size:
+    if ram_gib <= size and (size != 48 or spark):
       return size
   return RAM_CLASSES[-1]
+
+
+def tiny_session():
+  """Whether Omarchy runs in Tiny (Hyprland alone) this boot: omarchy-system-tiny's marker."""
+  return os.path.isfile(os.path.join(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}", "omarchy-tiny"))
 
 
 def machine_profile():
@@ -700,18 +747,24 @@ def machine_profile():
   mem = meminfo()
   ram = gib(mem.get("MemTotal", 0))
   platform = platform_name()
+  tiny = tiny_session()
   gpus = amd_gpus()
   for gpu in gpus:
-    gpu["max_memory_gib"] = gpu_memory_ceiling_gib(gpu, ram)
+    gpu["max_memory_gib"] = gpu_memory_ceiling_gib(gpu, ram, tiny)
   for gpu in intel_gpus(ram):
-    gpu["max_memory_gib"] = gpu_memory_ceiling_gib(gpu, ram)
+    gpu["max_memory_gib"] = gpu_memory_ceiling_gib(gpu, ram, tiny)
     gpus.append(gpu)
   if platform in NVIDIA_UNIFIED_FAMILIES:
-    gpus.append({"vendor": "nvidia", "family": NVIDIA_UNIFIED_FAMILIES[platform], "render_node": "", "vram_gib": 0, "gtt_gib": 0, "unified": True, "memory_gib": round(ram, 2), "sysfs": ""})
+    # CUDA runtimes need NVIDIA_DRIVER_FLOOR; a driver that can't be read is left empty and allowed.
+    driver = next(iter(_nvidia_smi("driver_version")), "")
+    gpus.append({"vendor": "nvidia", "family": NVIDIA_UNIFIED_FAMILIES[platform], "render_node": "", "vram_gib": 0, "gtt_gib": 0, "unified": True, "memory_gib": round(ram, 2), "sysfs": "", "driver_version": driver})
   else:
     gpus.extend(nvidia_gpus())
   uma_vram = sum(_uma_vram_gib(gpu) for gpu in gpus)
-  profile = {"platform": platform, "ram_gib": round(ram, 2), "ram_class": ram_class(ram + uma_vram), "gpus": gpus}
+  profile = {"platform": platform, "ram_gib": round(ram, 2),
+             "ram_class": ram_class(ram + uma_vram, spark=platform in NVIDIA_UNIFIED_FAMILIES), "gpus": gpus}
+  if tiny:
+    profile["tiny"] = True
   pair = cached_pair(profile)
   if pair:
     local = next(gpu for gpu in gpus if gpu["family"] in PAIR_FAMILIES)
@@ -876,7 +929,8 @@ def node():
   name = subprocess.run(["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"], capture_output=True, text=True).stdout.strip()
   mem = {line.split(":")[0]: int(line.split()[1]) * 1024 for line in open("/proc/meminfo") if line.split()[1:2]}
   return {"gpu": name, "ram_total": mem.get("MemTotal", 0), "ram_available": mem.get("MemAvailable", 0),
-          "ram_free": mem.get("MemFree", 0) + mem.get("GPUReclaim", 0), "home": os.path.expanduser("~"), "host": os.uname().nodename}
+          "ram_free": mem.get("MemFree", 0) + gpu_reclaim(mem, mem.get("MemFree", 0)), "home": os.path.expanduser("~"), "host": os.uname().nodename,
+          "tiny": os.path.isfile(f"/run/user/{os.getuid()}/omarchy-tiny")}
 def data_dir():
   home = os.path.expanduser("~")
   share = os.path.join(home, ".local", "share", "omarchy")
@@ -947,7 +1001,7 @@ def record_pair(profile, peer):
   """Records the machine link setup joined to this one, as SSH reaches it over the cable, once it
   shows a GB10 of this machine's RAM class with a RoCE device on the route to it."""
   node = pair_python(peer, "node()", timeout=8)
-  if "GB10" not in node.get("gpu", "") or ram_class(gib(node["ram_total"])) != profile["ram_class"]:
+  if "GB10" not in node.get("gpu", "") or ram_class(gib(node["ram_total"]), spark=True) != profile["ram_class"]:
     raise LocalError(f"{peer} isn't a DGX Spark of this one's memory ({node.get('gpu') or 'no GPU'}, {gib(node['ram_total']):.0f} GiB)")
   side = _fabric(peer_address(peer))
   if not side or not side.get("hca"):
@@ -1160,7 +1214,29 @@ def validate_runtime(rid, runtime, root=None):
       errors.append(f"{where}: key_on_cmdline needs shell = '/bin/bash' to substitute the key inside the container")
   if runtime.get("shell") and runtime.get("shell") != "/bin/bash":
     errors.append(f"{where}.shell: only /bin/bash is supported")
+  errors += validate_prepare(where, runtime)
   errors += validate_pair_runtime(where, runtime, run)
+  return errors
+
+
+def validate_prepare(where, runtime):
+  """What a single-machine runtime makes from its file set before the first start: the command its
+  image runs, and the disk it fills."""
+  if "prepare" not in runtime:
+    return []
+  prepare, errors = runtime["prepare"], []
+  if runtime.get("pair") is not None:
+    errors.append(f"{where}.prepare: a paired runtime names its own in pair.prepare")
+  if not isinstance(prepare, dict) or set(prepare) != {"command", "gib"}:
+    return errors + [f"{where}.prepare: must be {{ command = [...], gib = <disk it fills> }}"]
+  command, size = prepare["command"], prepare["gib"]
+  if not isinstance(command, list) or not command:
+    errors.append(f"{where}.prepare.command: must be a non-empty list")
+  else:
+    for index, part in enumerate(command):
+      _safe_string(part, f"{where}.prepare.command[{index}]", errors)
+  if not isinstance(size, (int, float)) or isinstance(size, bool) or size <= 0:
+    errors.append(f"{where}.prepare.gib: must be a positive number of GiB")
   return errors
 
 
@@ -1367,8 +1443,11 @@ def validate_recipe(rid, recipe, runtimes, root=None, invalid_runtimes=()):
       reserve = variant["n1x_desktop_reserve_gib"]
       if type(reserve) not in (int, float) or not 0 < reserve <= RESERVE_GIB:
         errors.append(f"{at}.n1x_desktop_reserve_gib: must be positive and at most {RESERVE_GIB}")
-      if not recipe.get("experimental"):
-        errors.append(f"{at}.n1x_desktop_reserve_gib: allowed only on experimental recipes")
+      elif not recipe.get("experimental"):
+        if reserve < N1X_MIN_RESERVE_GIB:
+          errors.append(f"{at}.n1x_desktop_reserve_gib: must be at least {N1X_MIN_RESERVE_GIB} on non-experimental recipes")
+        if not any(family == "nvidia-n1x" for family, _ in seen_hw):
+          errors.append(f"{at}.n1x_desktop_reserve_gib: requires an N1x measurement on non-experimental recipes")
     cpu_rt = runtime_is_cpu(runtime) or not runtime
     if (not isinstance(variant.get("peak_gpu_gib"), (int, float)) or isinstance(variant.get("peak_gpu_gib"), bool)
         or (variant["peak_gpu_gib"] < 0 if cpu_rt else variant["peak_gpu_gib"] <= 0)):
@@ -1438,7 +1517,15 @@ def validate_recipe(rid, recipe, runtimes, root=None, invalid_runtimes=()):
 
 
 def voice_error_metric(language):
-  return "cer" if language.split("-")[0] in ("ja", "zh", "ko") else "wer"
+  return "cer" if language.split("-")[0] in ("ja", "zh", "ko", "th") else "wer"
+
+
+def valid_voice_recognition_stats(error, p50, p90):
+  return (
+    type(error) in (int, float) and 0 <= error < 1
+    and type(p50) in (int, float) and type(p90) in (int, float)
+    and 0 < p50 <= p90 < float("inf")
+  )
 
 
 def verified_voice_measurement(root, hardware, rid, recipe, language, runtime):
@@ -1468,20 +1555,37 @@ def verified_voice_measurement(root, hardware, rid, recipe, language, runtime):
     and recorded_revisions == recipe_revisions
     and voice.get("language") == language
   )
+  samples, error = voice.get("stt_samples"), voice.get("stt_error")
+  p50, p90 = voice.get("stt_p50_ms"), voice.get("stt_p90_ms")
+  split = VOICE_FLEURS_TEST.get(language.split("-")[0])
+  metric = voice_error_metric(language)
+  recognized = (
+    voice.get("stt_metric") == metric
+    and voice.get("stt_revision") == VOICE_FLEURS_REVISION
+    and type(samples) is int
+    and split == (voice.get("stt_split"), samples, voice.get("stt_sha256"))
+    and valid_voice_recognition_stats(error, p50, p90)
+  )
   if runtime.get("api") == "voice-recognition":
-    samples, error = voice.get("stt_samples"), voice.get("stt_error")
-    p50, p90 = voice.get("stt_p50_ms"), voice.get("stt_p90_ms")
-    split = VOICE_FLEURS_TEST.get(language.split("-")[0])
-    return (
-      verified
-      and voice.get("speech_available") is False
-      and voice.get("stt_metric") == voice_error_metric(language)
-      and voice.get("stt_revision") == VOICE_FLEURS_REVISION
-      and type(samples) is int
-      and split == (voice.get("stt_split"), samples, voice.get("stt_sha256"))
-      and type(error) in (int, float) and 0 <= error < 1
-      and type(p50) in (int, float) and type(p90) in (int, float)
-      and 0 < p50 <= p90 < float("inf")
+    return verified and recognized and voice.get("speech_available") is False
+  # The original Danish spoken measurements keep their FLEURS evidence in a separate table.
+  original_recognition = record.get("recognition")
+  historical_danish = (
+    language == "da" and record.get("measured_at") == "2026-12-14"
+    and "stt_samples" not in voice and voice.get("speech_available") is not False
+    and isinstance(original_recognition, dict)
+    and original_recognition.get("dataset") == "google/fleurs@86d16aee3bf3cff25a23a354882b8e36a721f9b1/da_dk/test-00000-of-00001.parquet"
+    and original_recognition.get("utterances") == 930
+    and valid_voice_recognition_stats(original_recognition.get("word_error_rate"),
+                                      original_recognition.get("final_p50_ms"),
+                                      original_recognition.get("final_p90_ms"))
+  )
+  if not historical_danish:
+    roundtrip = voice.get("roundtrip_error")
+    verified = (
+      verified and recognized and voice.get("speech_available") is True
+      and voice.get("roundtrip_metric") == metric
+      and type(roundtrip) in (int, float) and 0 <= roundtrip < 1
     )
   classifier = voice.get("language_id_model")
   checked = voice.get("language_id_checked")
@@ -1573,7 +1677,7 @@ def validate_best(best, recipes, root=None, runtimes=None):
         if (language != "en" or recognition_only) and not any(
           verified_voice_measurement(root, hw, name, recipe, language, runtime) for hw in qualified
         ):
-          required = "a recognition measurement" if recognition_only else "a passing spoken-language check"
+          required = "a recognition measurement" if recognition_only else "passing spoken-language and recognition evidence"
           errors.append(f"{where}.{field}: '{name}' needs {required} for this image and GPU")
   return errors
 
@@ -1664,11 +1768,25 @@ def compute_cap_supported(runtime, gpu):
   return False
 
 
+# Every CUDA image is built with CUDA 13.4, whose compressed fatbins an older driver can't read: on the 580
+# driver (CUDA 13.0) they fail to load with "no kernel image is available for execution on the device".
+NVIDIA_DRIVER_FLOOR = 615
+
+
+def driver_supported(runtime, gpu):
+  """Whether `gpu`'s NVIDIA driver can load a CUDA runtime's kernels. A driver that wasn't read gets the benefit
+  of the doubt."""
+  if "cdi-nvidia" not in (runtime.get("run") or {}).get("devices", []):
+    return True
+  major = str(gpu.get("driver_version") or "").split(".")[0]
+  return not major.isdigit() or int(major) >= NVIDIA_DRIVER_FLOOR
+
+
 def runtime_supports(runtime, gpu):
   """Whether the runtime's image works on this GPU: its vendor, its class, or
-  `nvidia-discrete` for discrete NVIDIA GPUs, is in `gpus`, and its compute capability
-  matches `compute_caps` when the runtime restricts CUDA targets. An architecture-specific
-  image also has to match the host."""
+  `nvidia-discrete` for discrete NVIDIA GPUs, is in `gpus`, its compute capability
+  matches `compute_caps` when the runtime restricts CUDA targets, and a CUDA runtime's
+  driver is new enough. An architecture-specific image also has to match the host."""
   if "arch" in runtime and runtime["arch"] != platform.machine():
     return False
   if bool(runtime.get("pair")) != (gpu.get("nodes", 1) == 2):
@@ -1683,28 +1801,48 @@ def runtime_supports(runtime, gpu):
     or gpu["vendor"] in gpus
     or gpu_class(gpu["family"]) in gpus
   )
-  return matched and compute_cap_supported(runtime, gpu)
+  return matched and compute_cap_supported(runtime, gpu) and driver_supported(runtime, gpu)
 
 
 def fits(variant, profile, gpu):
-  """Static fit of a variant on this machine: (ok, reason)."""
+  """Static fit of a variant on this machine, as Omarchy runs now: (ok, reason)."""
+  tiny = bool(profile.get("tiny"))
+  ok, reason = _fits(variant, profile, gpu, tiny)
+  if not ok and not tiny and _fits(variant, profile, gpu, True)[0]:
+    reason += "; it fits in Tiny (omarchy system tiny on)"
+  return ok, reason
+
+
+def check_tiny_only(variant, profile, gpu):
+  """Refuses a start on the full desktop of a model set up in Tiny that fits only there: what's
+  free right now doesn't tell, as the desktop grows after the model has loaded."""
+  if not profile.get("tiny"):
+    ok, reason = fits(variant, profile, gpu)
+    if not ok and _fits(variant, profile, gpu, True)[0]:
+      raise LocalError(f"The model {reason}", short="Fits only in Tiny")
+
+
+def _fits(variant, profile, gpu, tiny):
   # Judged by the most the GPU can be given: use raises a cap that's lower.
   ceiling = gpu.get("max_memory_gib", gpu["memory_gib"])
+  if tiny:
+    ceiling = max(ceiling, gpu_memory_ceiling_gib(gpu, profile["ram_gib"], True))
   if variant["peak_gpu_gib"] > 0 and variant["peak_gpu_gib"] > ceiling:
     return False, f"needs {variant['peak_gpu_gib']:g} GiB GPU-addressable memory, this GPU has {ceiling:.1f}"
   if discrete_variant(variant) and not discrete_gpu(gpu):
     return False, f"sized for a discrete GPU's own {variant['peak_gpu_gib']:g} GiB of VRAM"
   uma = _uma_vram_gib(gpu)
   total_ram = profile["ram_gib"] + uma
-  reserve = RESERVE_GIB
-  if gpu["family"] == "nvidia-n1x":
-    reserve = variant.get("n1x_desktop_reserve_gib", RESERVE_GIB)
+  host_reserve = reserve = desktop_reserve_gib(tiny)
+  # The firmware reservation belongs to the laptop platform.
+  if profile.get("platform") == "aarch64-n1x" and gpu.get("unified") and gpu_class(gpu["family"]) == "nvidia-gb10":
+    reserve = min(reserve, variant.get("n1x_desktop_reserve_gib", reserve))
   if variant["peak_ram_gib"] + reserve > total_ram:
     return False, f"needs {variant['peak_ram_gib']:g} GiB RAM plus {reserve:g} GiB for the desktop, this machine has {total_ram:.1f}"
   if uma > 0:
     host_ram = max(0, variant["peak_ram_gib"] - max(0, variant["peak_gpu_gib"]))
-    if host_ram + RESERVE_GIB > profile["ram_gib"]:
-      return False, f"needs {host_ram:g} GiB host RAM plus {RESERVE_GIB} GiB for the desktop, this machine has {profile['ram_gib']:.1f}"
+    if host_ram + host_reserve > profile["ram_gib"]:
+      return False, f"needs {host_ram:g} GiB host RAM plus {host_reserve} GiB for the desktop, this machine has {profile['ram_gib']:.1f}"
   return True, ""
 
 
@@ -1739,6 +1877,9 @@ def compatibility(catalog, rid, profile, gpu, ctx=None):
   runtime = catalog.runtimes.get(recipe.get("runtime"), {})
   # Whether it works here and whether it fits: measurements decide only what best.toml recommends.
   if not runtime_supports(runtime, gpu):
+    if not driver_supported(runtime, gpu):
+      return None, (f"runtime {recipe.get('runtime')} needs NVIDIA driver {NVIDIA_DRIVER_FLOOR} or newer, "
+                    f"this machine has {gpu['driver_version']}")
     return None, f"runtime {recipe.get('runtime')} can't run on {gpu['family']}"
   return pick_variant(recipe, profile, gpu, ctx)
 
@@ -1753,19 +1894,22 @@ def local_held_vram_gib(gpu):
   return gib(held)
 
 
-def roomy_variant(recipe, variant, profile, gpu):
+def roomy_variant(recipe, variant, profile, gpu, *, allow_shorter=False):
   """The variant to set up on a discrete card that something besides local models shares, such
   as the desktop it drives. Fit goes by the card's size, so the largest variant can fit a card
   and never what the desktop leaves of it: a 15 GiB variant on a 16 GB card whose desktop holds
-  2. Stopping every local model wouldn't make that room, so the next variant at the same context
-  that fits what the card can give is the one to set up, and the first stays where none does."""
+  2. Stopping every local model wouldn't make that room, so use the largest variant the card
+  can give. An explicitly requested context can only use variants at that context."""
   if not discrete_gpu(gpu) or variant["peak_gpu_gib"] <= 0:
     return variant
   room = free_memory(gpu)[1] + local_held_vram_gib(gpu)
   if variant["peak_gpu_gib"] <= room:
     return variant
+  ctx = variant.get("ctx")
   for other in ordered_variants(recipe, gpu):
-    if (other is not variant and other.get("ctx") == variant.get("ctx") and 0 < other["peak_gpu_gib"] <= room
+    other_ctx = other.get("ctx")
+    context_fits = other_ctx == ctx or (allow_shorter and ctx and other_ctx and other_ctx < ctx)
+    if (other is not variant and context_fits and 0 < other["peak_gpu_gib"] <= room
         and fits(other, profile, gpu)[0]):
       return other
   return variant
@@ -2577,19 +2721,27 @@ def prune_filesets(rid, keep):
       pass
 
 
-def materialize(rid, files, roles, seed_dir=None, progress=None, cancel=None):
-  """Fetch a run's files and link them into their own file-set directory.
+def materialize(rid, files, roles, seed_dir=None, progress=None, cancel=None, after=0):
+  """Fetch a run's files and link them into their own file-set directory. after is the bytes the
+  setup writes once they're here, which must fit too before anything is downloaded.
   Returns the file set id the unit mounts."""
   validate_files(files, roles)
-  missing = [record for record in files if not os.path.isfile(blob_path(record))]
-  missing = [record for record in missing if not adopt_seed(record, seed_dir)]
+  # Destinations sharing a digest use the same blob and staging file.
+  missing_by_blob = {}
+  for record in files:
+    target = blob_path(record)
+    if os.path.isfile(target) or adopt_seed(record, seed_dir):
+      missing_by_blob.pop(target, None)
+    else:
+      missing_by_blob.setdefault(target, record)
+  missing = list(missing_by_blob.values())
   if missing and load_installing(rid) is not None:
     update_installing(rid, partials=[os.path.basename(partial_path(record)) for record in missing])
   need = sum(record["size"] for record in missing)
   if need:
     ensure_dir(data_dir())
     free = shutil.disk_usage(data_dir()).free
-    reserve = 2 * 2**30
+    reserve = 2 * 2**30 + after
     credits = {}
     if need + reserve > free:
       partials = {partial_path(record): record["size"] for record in missing}
@@ -2598,7 +2750,7 @@ def materialize(rid, files, roles, seed_dir=None, progress=None, cancel=None):
     remaining = need - sum(credits.values())
     restart_room = free - remaining - reserve
     if restart_room < 0:
-      raise LocalError(f"Need {gib(remaining):.1f} GiB for downloads plus 2 GiB reserve, {gib(free):.1f} GiB available in {data_dir()}")
+      raise LocalError(f"Need {gib(remaining):.1f} GiB for downloads plus {f'{gib(after):.1f} GiB to prepare them and ' if after else ''}2 GiB reserve, {gib(free):.1f} GiB available in {data_dir()}")
     restart_lock = threading.Lock()
 
     def reserve_restart(size):
@@ -2808,6 +2960,8 @@ def render_container(rid, recipe, runtime, variant, roles, gpu, fileset):
       f"PublishPort=127.0.0.1:{port}:{runtime['port']}",
       f"Volume={model_base}/{fileset}:/models:ro",
     ]
+    if runtime.get("prepare"):
+      lines.append(f"Volume={model_base}/{rank_folder(fileset, 0, runtime)}:/prepared:ro")
   if "file_arg" in key_mapping:
     lines.append(f"Secret={SECRET},type=mount,target={KEY_FILE},mode=0600")
   else:
@@ -3531,11 +3685,20 @@ def _has_headroom(variant, available, gpu_free, uma_free=0.0):
   return variant["peak_gpu_gib"] <= 0 or gpu_free >= variant["peak_gpu_gib"]
 
 
+def gpu_reclaim(mem, counted):
+  """GPUReclaim, up to the RAM that `counted` (MemAvailable or MemFree) leaves out. It can read
+  far above MemTotal, as about 129 GiB on a 32 GiB machine with two amdgpu cards."""
+  pooled = mem.get("GPUReclaim", 0)
+  if "MemTotal" not in mem:
+    return pooled
+  return max(0, min(pooled, mem["MemTotal"] - counted))
+
+
 def free_memory(gpu):
   mem = meminfo()
   # Pages a GPU driver has freed wait in its pool (GPUReclaim), which MemAvailable leaves out:
   # the kernel gives them back under pressure, and the next model loads into them.
-  available = gib(mem.get("MemAvailable", 0) + mem.get("GPUReclaim", 0))
+  available = gib(mem.get("MemAvailable", 0) + gpu_reclaim(mem, mem.get("MemAvailable", 0)))
   gpu_free = gpu["memory_gib"]
   if gpu.get("sysfs"):
     vram_used = _amd_vram_used_bytes(gpu)
@@ -3630,7 +3793,7 @@ def reclaim_page_cache(need_gib):
   if need_gib <= 0:
     return
   mem = meminfo()
-  short = need_gib + RECLAIM_MARGIN_GIB - gib(mem.get("MemFree", 0) + mem.get("GPUReclaim", 0))
+  short = need_gib + RECLAIM_MARGIN_GIB - gib(mem.get("MemFree", 0) + gpu_reclaim(mem, mem.get("MemFree", 0)))
   if short <= 0:
     return
   scope = {}
@@ -3663,8 +3826,8 @@ def make_room(variant, gpu, profile, keep):
   peer_gap = 0.0
   if gpu.get("nodes") == 2:
     pair_limits(gpu["peer"])
-    peer_avail = gib(pair_python(gpu["peer"], "node()", timeout=10)["ram_available"])
-    peer_gap = max(0.0, variant["peak_ram_gib"] + RESERVE_GIB - peer_avail)
+    node = pair_python(gpu["peer"], "node()", timeout=10)
+    peer_gap = max(0.0, variant["peak_ram_gib"] + desktop_reserve_gib(node.get("tiny")) - gib(node["ram_available"]))
   available, gpu_free = free_memory(gpu)
   uma_free = _uma_vram_free_gib(gpu)
   ram_gap = max(0.0, start_needs_gib(variant) - available)
@@ -3861,7 +4024,8 @@ def rank_generation(runtime):
   """A runtime with a prepare step keeps each rank's prepared files per image and prepare command:
   an update prepares a new generation while the running setup keeps reading its own, and the old
   one goes only once the new setup has started (prune_filesets)."""
-  prepare = (runtime or {}).get("pair", {}).get("prepare")
+  runtime = runtime or {}
+  prepare = runtime.get("pair", {}).get("prepare") or runtime.get("prepare", {}).get("command")
   if not prepare:
     return ""
   return hashlib.sha256(json.dumps([runtime["image"], prepare]).encode()).hexdigest()[:12]
@@ -3912,10 +4076,11 @@ def peer_headroom(peer, variant):
   # Fit counts the reserve against this machine's RAM only, so the peer's is kept here.
   node = pair_python(peer, "node()", timeout=10)
   available = gib(node["ram_available"])
-  need = variant["peak_ram_gib"] + RESERVE_GIB
+  reserve = desktop_reserve_gib(node.get("tiny"))
+  need = variant["peak_ram_gib"] + reserve
   if available < need:
     raise LocalError(
-      f"Not enough free memory on the peer {node['host']}: rank 1 needs {variant['peak_ram_gib']:g} GiB plus {RESERVE_GIB} GiB, {available:.1f} GiB are free there.",
+      f"Not enough free memory on the peer {node['host']}: rank 1 needs {variant['peak_ram_gib']:g} GiB plus {reserve} GiB, {available:.1f} GiB are free there.",
       short=f"{NOT_ENOUGH_MEMORY} on {node['host']} (needs {need:g} GiB)",
     )
   # Rank 1 loads through CUDA too, so the peer's cache goes the same way, as best it can.
@@ -3938,7 +4103,8 @@ def stream(argv, what):
 
 def prepare_name(rid, rank):
   """A prepare container's name, so remove can stop one a cancelled setup left running."""
-  return f"{UNIT_PREFIX}{rid}-prepare{rank}"
+  # No recipe ID holds a double dash, so this is never another recipe's server.
+  return f"{UNIT_PREFIX}{rid}--prepare{rank}"
 
 
 def need_disk(where, free, need):
@@ -4024,6 +4190,32 @@ def nodes_ram_gib(manifest, profile):
   return round(total, 1)
 
 
+def prepared_shortfall(folder, size_gib):
+  """The bytes a prepare step still has to write into folder."""
+  # lstat: the served model folder links into /models, which only resolves inside the container.
+  have = sum(os.lstat(os.path.join(d, f)).st_size for d, _, names in os.walk(folder) for f in names)
+  return size_gib * 2**30 - have
+
+
+def run_prepare(rid, models, folder, runtime, command, what):
+  """Runs a prepare command here: the file set read-only, its own folder writable, no network."""
+  stream(["podman", "run", "--rm", "--name", prepare_name(rid, 0), "--network", "none", *RANK_CONTAINER,
+          "-v", f"{models}:/models:ro", "-v", f"{folder}:/prepared", runtime["image"], *command], what)
+
+
+def prepare_setup(rid, fileset, runtime):
+  """What a single-machine runtime reads besides the file set, made before the first start and kept
+  like a pair's rank 0 folder: per image and command, dropped with its file set (prune_filesets)."""
+  prepare = runtime["prepare"]
+  folder = rank_dir(rid, fileset, 0, runtime=runtime)
+  ensure_dir(folder)
+  need_disk("this machine", shutil.disk_usage(folder).free, prepared_shortfall(folder, prepare["gib"]))
+  # One a cancelled setup left running would write the same files.
+  subprocess.run(["podman", "rm", "-f", prepare_name(rid, 0)], capture_output=True)
+  say(f"Preparing the model's files (up to {prepare['gib']:g} GiB, minutes the first time)")
+  run_prepare(rid, fileset_dir(rid, fileset), folder, runtime, prepare["command"], "Preparing the model's files")
+
+
 def pair_setup(rid, manifest, runtime, pair):
   """Everything both ranks read before the first start: rank 0's prepared inputs here, then the
   image, the file set and rank 1's prepared inputs on the peer."""
@@ -4044,9 +4236,7 @@ def pair_setup(rid, manifest, runtime, pair):
   q = shlex.quote
   # Before writing anything: the prepared files on each Spark, and the file set on the peer.
   prepared = runtime["pair"].get("prepared_gib", 0) * 2**30
-  # lstat: the served model folder links into /models, which only resolves inside the container.
-  have = sum(os.lstat(os.path.join(d, f)).st_size for d, _, names in os.walk(local_rank) for f in names)
-  need_disk("this machine", shutil.disk_usage(local_rank).free, prepared - have)
+  need_disk("this machine", shutil.disk_usage(local_rank).free, prepared_shortfall(local_rank, runtime["pair"].get("prepared_gib", 0)))
   # Only what this setup reuses counts as already there: its file set and its generation's rank
   # folder, not an older generation that stays until the new setup has started.
   target, peer_rank = peer_fileset_dir(pair, rid, fileset, peer_data), rank_dir(rid, fileset, 1, peer_data, runtime)
@@ -4055,9 +4245,7 @@ def pair_setup(rid, manifest, runtime, pair):
   need_disk(pair["host"], int(free), sum(record["size"] for record in manifest.get("files", [])) + prepared - int(present))
   if runtime["pair"].get("prepare"):
     say("Preparing rank 0's inputs here (minutes the first time)")
-    stream(["podman", "run", "--rm", "--name", prepare_name(rid, 0), "--network", "none", *RANK_CONTAINER,
-            "-v", f"{models}:/models:ro", "-v", f"{local_rank}:/prepared", runtime["image"], *prepare_command(runtime, 0)],
-           "Preparing rank 0")
+    run_prepare(rid, models, local_rank, runtime, prepare_command(runtime, 0), "Preparing rank 0")
   if pair_ssh(peer, f"podman image exists {q(ident)}", check=False).returncode != 0:
     say(f"Copying the runtime image to {pair['host']} over the link")
     save = subprocess.Popen(["podman", "save", runtime["image"]], stdout=subprocess.PIPE)
@@ -4896,10 +5084,11 @@ def cmd_use(argv):
       say(f"{rid} is experimental: kept for trying, and not recommended for any machine")
     elif recipe.get("retired"):
       say(f"{rid} is retired: no longer offered or recommended, and kept so a setup of it keeps working")
-  roomy = variant if args.for_voice else roomy_variant(catalog.recipes[rid], variant, profile, gpu)
+  roomy = variant if args.for_voice else roomy_variant(catalog.recipes[rid], variant, profile, gpu, allow_shorter=args.ctx is None)
   if roomy is not variant:
-    say(f"Its largest setup needs {variant['peak_gpu_gib']:g} GiB of the GPU's memory, more than what else uses the card leaves: "
-        f"setting up the one sized for {roomy['peak_gpu_gib']:g} GiB")
+    context = f" with a {roomy['ctx']:,}-token context" if roomy.get("ctx") != variant.get("ctx") else ""
+    say(f"Its largest setup needs {variant['peak_gpu_gib']:g} GiB of GPU memory. "
+        f"Using the variant sized for {roomy['peak_gpu_gib']:g} GiB{context}.")
     variant = roomy
   measured_load = load_measurement(catalog, catalog.recipes[rid], profile, gpu).get("load_seconds")
   # Before a detached setup leaves this process, so polkit can still ask in the user's session.
@@ -5014,6 +5203,9 @@ def _use_setup(rid, variant, args, catalog, profile, gpu, fresh, measured_load=N
   # A first setup's download shows on its own row, an update's on the model's (update_progress).
   progress = Progress(rid=rid)
   image_plan = None
+  after = 0
+  if runtime.get("prepare"):
+    after = max(0, prepared_shortfall(rank_dir(rid, fileset_id(files), 0, runtime=runtime), runtime["prepare"]["gib"]))
   has_missing = any(not os.path.isfile(blob_path(record)) for record in files)
   if has_missing:
     image_plan = expected_image_layers(runtime["image"])
@@ -5034,7 +5226,7 @@ def _use_setup(rid, variant, args, catalog, profile, gpu, fresh, measured_load=N
     with concurrent.futures.ThreadPoolExecutor(max_workers=1) as image_pool:
       image_future = image_pool.submit(_pull_image)
       try:
-        fileset = materialize(rid, files, roles, args.seed, progress, cancel=stop_weights)
+        fileset = materialize(rid, files, roles, args.seed, progress, cancel=stop_weights, after=after)
       except _Cancelled:
         # The image pull failed and cancelled the weights download; surface the pull's error.
         image_future.result()
@@ -5048,7 +5240,7 @@ def _use_setup(rid, variant, args, catalog, profile, gpu, fresh, measured_load=N
         raise
       image_future.result()
   else:
-    fileset = materialize(rid, files, roles, args.seed, progress)
+    fileset = materialize(rid, files, roles, args.seed, progress, after=after)
     if fresh:
       # Until the manifest exists, removal knows the image from the record.
       update_installing(rid, image=runtime["image"])
@@ -5076,7 +5268,9 @@ def _use_setup(rid, variant, args, catalog, profile, gpu, fresh, measured_load=N
   }
   if runtime.get("pair"):
     pair_setup(rid, manifest, runtime, profile["pair"])
-  # Re-evaluate headroom after the download or keep the setup stopped for later.
+  elif runtime.get("prepare"):
+    prepare_setup(rid, fileset, runtime)
+  # Recheck headroom after downloads and any model preparation finish.
   admission_error = None
   if not unit_active(rid) and load_model(rid) is None:
     try:
@@ -5199,6 +5393,10 @@ def start_fit(manifest, profile):
     return False, error.short
   if variant["peak_gpu_gib"] > 0 and variant["peak_gpu_gib"] > gpu["memory_gib"]:
     return False, gpu_short_error(variant, gpu).short
+  try:
+    check_tiny_only(variant, profile, gpu)
+  except LocalError as error:
+    return False, error.short
   available, gpu_free = free_memory(gpu)
   if _has_headroom(variant, available, gpu_free, _uma_vram_free_gib(gpu)):
     return True, ""
@@ -5251,7 +5449,7 @@ def add_clip_lengths(record, catalog, profile, pending=None):
     others = {other_id: held for other_id, held in holding.items() if other_id != rid}
     room = gpu["memory_gib"] - sum(peak_gpu for other_card, peak_gpu, _ in others.values() if other_card == card)
     if gpu.get("unified"):
-      room = min(room, profile["ram_gib"] + _uma_vram_gib(gpu) - RESERVE_GIB - sum(peak_ram for _, _, peak_ram in others.values()))
+      room = min(room, profile["ram_gib"] + _uma_vram_gib(gpu) - desktop_reserve_gib(profile.get("tiny")) - sum(peak_ram for _, _, peak_ram in others.values()))
     elif gpu.get("vendor") == "nvidia":
       _, gpu_free = free_memory(gpu)
       managed_used = sum(
@@ -5461,7 +5659,8 @@ def update_download_bytes(manifest, recipe, runtime):
     need += sum(size for digest, size in layers.items() if digest not in have)
   if recipe.get("artifacts") != manifest["recipe"].get("artifacts"):
     files, _ = build_artifacts(recipe)
-    need += sum(record["size"] for record in files if not os.path.isfile(blob_path(record)))
+    # Destinations sharing a digest share one blob.
+    need += sum({blob_path(r): r["size"] for r in files if not os.path.isfile(blob_path(r))}.values())
   return need
 
 
@@ -6016,7 +6215,9 @@ def _start(args, catalog, profile):
   try:
     if voice_requested_ms is not None:
       variant, (before_ram, before_gpu) = admit_voice_variant(manifest["recipe"], variant, profile, gpu, variant.get("ctx"))
+      check_tiny_only(variant, profile, gpu)
     else:
+      check_tiny_only(variant, profile, gpu)
       if getattr(args, "make_room", False) and make_room(variant, gpu, profile, keep=rid):
         write_status(catalog, profile, {rid: "activating"})
       before_ram, before_gpu = check_headroom(variant, gpu)
@@ -6135,6 +6336,9 @@ def cmd_remove(argv):
       setting_up = load_installing(rid) or setting_up
       if setting_up.get("pair"):
         pair_remove({"recipe_id": rid, "pair": setting_up["pair"]}, args.local_only)
+      else:
+        # A prepare step outlives the setup that ran it, and writes into the folder removed next.
+        subprocess.run(["podman", "rm", "-f", prepare_name(rid, 0)], capture_output=True)
       clear_installing(rid)
       freed, _ = _remove_files(rid, setting_up.get("image"))
       # Only this setup's half-downloaded files: others resume from theirs.
@@ -6500,6 +6704,7 @@ def cmd_validate(argv):
   errors = catalog.errors()
   if args.online and not errors:
     cache = {}
+    declared_licenses = {}
     lock = load_weight_lock(args.catalog_dir)
     for rid, recipe in catalog.recipes.items():
       try:
@@ -6518,10 +6723,14 @@ def cmd_validate(argv):
       except LocalError as error:
         errors.append(f"recipes/{rid}: {error}")
       for artifact in recipe["artifacts"]:
-        info = http_json(f"https://huggingface.co/api/models/{artifact['repo']}/revision/{artifact['revision']}")
-        declared = (info.get("cardData") or {}).get("license")
+        repo, revision = artifact["repo"], artifact["revision"]
+        pin = (repo, revision)
+        if pin not in declared_licenses:
+          info = http_json(f"https://huggingface.co/api/models/{repo}/revision/{revision}")
+          declared_licenses[pin] = (info.get("cardData") or {}).get("license")
+        declared = declared_licenses[pin]
         if declared and not artifact["license"].startswith(str(declared)):
-          errors.append(f"recipes/{rid}: {artifact['repo']} declares license '{declared}', recipe says '{artifact['license']}'")
+          errors.append(f"recipes/{rid}: {repo} declares license '{declared}', recipe says '{artifact['license']}'")
   for error in errors:
     print(error)
   if errors:
@@ -7378,7 +7587,7 @@ def clean_listing(listing, dns):
       **({"max_seconds": int(model["max_seconds"])} if isinstance(model.get("max_seconds"), int) and not isinstance(model.get("max_seconds"), bool) and 0 <= model["max_seconds"] <= 600 else {}),
       "architecture": model.get("architecture") if model.get("architecture") in ARCHITECTURES else "",
       "ctx": int(ctx) if ctx and ctx > 0 else 0,
-      "max_tokens": int(min(tokens, ctx or tokens)) if tokens and tokens > 0 else DEFAULT_MAX_OUTPUT_TOKENS,
+      "max_tokens": int(min(tokens if tokens and tokens > 0 else DEFAULT_MAX_OUTPUT_TOKENS, ctx if ctx and ctx > 0 else float("inf"))),
       "input": inputs or ["text"],
       **({"reasoning_efforts": efforts} if efforts else {}),
       "unit": model.get("unit") if model.get("unit") in REMOTE_UNITS else "inactive",
@@ -7808,7 +8017,7 @@ def remote_target(model):
     "name": model["name"],
     "ctx": model["ctx"],
     # A host that doesn't publish its cap yet gets the old default.
-    "max_tokens": model.get("max_tokens") or DEFAULT_MAX_OUTPUT_TOKENS,
+    "max_tokens": model.get("max_tokens") or min(DEFAULT_MAX_OUTPUT_TOKENS, model["ctx"] or DEFAULT_MAX_OUTPUT_TOKENS),
     "input": model["input"],
     "reasoning_efforts": model.get("reasoning_efforts"),
     "file": f"{model['host']}--{model['recipe']}",
@@ -7954,7 +8163,11 @@ def pi_overlay(rid=None):
   return path, target["provider"], target["model"]
 
 
-DEFAULT_MAX_OUTPUT_TOKENS = 16384
+# llama.cpp and other servers without a --max-tokens of their own put no cap on a reply, so this
+# is the agent's alone. Every model is set up to think, and at high effort a thinking model can
+# spend more than 16k tokens before its first word of answer: a smaller cap cuts the turn off
+# mid-thought. 64k matches the cap the shipped tensorfold recipes enforce.
+DEFAULT_MAX_OUTPUT_TOKENS = 65536
 
 
 def max_output_tokens(manifest):
@@ -7969,8 +8182,10 @@ def max_output_tokens(manifest):
   try:
     tokens = int(value)
   except (TypeError, ValueError):
-    return DEFAULT_MAX_OUTPUT_TOKENS
-  return min(tokens, manifest["variant"]["ctx"]) if tokens > 0 else DEFAULT_MAX_OUTPUT_TOKENS
+    tokens = 0
+  tokens = tokens if tokens > 0 else DEFAULT_MAX_OUTPUT_TOKENS
+  ctx = manifest["variant"].get("ctx")
+  return min(tokens, ctx) if ctx else tokens
 
 
 def model_inputs(manifest):
