@@ -206,6 +206,13 @@ gpu = "amd-strix-point"
 ram_class = 64
 videos = ["minimax-h3-sdcpp"]
 
+# With 96 GB, Qwen4 on Gufo decodes at 40 to 42 tok/s and reads prompts at 997, against Inkling's 21 and 275. Its
+# prompt cache takes the room a video model would need, so making video means stopping it first.
+[[class]]
+gpu = "amd-strix-point"
+ram_class = 96
+recipes = ["qwen4-35b-a3b-gufo", "inkling-2-mini-llamacpp"]
+
 # On an RX 9060 XT (16 GB VRAM, 16 GB RAM), every model sits in the card's own VRAM through the
 # same Vulkan images as the APUs: Inkling 2 Mini's IQ3_S build at 64K context with a q8_0 KV cache
 # (14.7 GiB peak, 69 tok/s short decode, 60 tok/s at 38.6K tokens), FLUX.2 Klein 4B (7.2 s an

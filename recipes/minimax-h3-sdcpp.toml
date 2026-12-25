@@ -1,7 +1,7 @@
 # MiniMax H3, which makes video with its sound, from a prompt or from a picture as its first
 # frame. The pruned first/last-frame model at Q4, run in 4 steps with MiniMax's own turbo LoRA,
 # P-H3's 4B text encoder in place of the 32B one so it fits beside the desktop, and the video and
-# audio decoders. Its license excludes some territories; it is never recommended, only offered.
+# audio decoders. Its license excludes some territories.
 name = "MiniMax H3"
 vendor = "minimax"
 kind = "video"
