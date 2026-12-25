@@ -5710,6 +5710,9 @@ def cmd_status(argv):
     say("No local model has been set up. Run: omarchy models use best text")
     return 0
   for rid, model in record["models"].items():
+    if model["unit"] == "installing" and model["install"]["phase"] == "failed":
+      say(f"{rid} ({model['name']}): {model['error'] or 'Setup failed'}")
+      continue
     state = {"active": "running", "activating": "loading", "deactivating": "stopping"}.get(model["unit"], model["unit"])
     say(f"{rid} ({model['name']}) on {model['runtime']}: {state}")
     say(f"  endpoint {model['endpoint']} · model id {rid}" + (f" · context {model['ctx']}" if model["ctx"] else f" · {model['kind']}"))

@@ -2234,6 +2234,10 @@ with patch.object(a, "boot_id", return_value="next-boot-uuid"), \
   check("status reports a stale download from a previous boot as interrupted, not active",
         preview["install"]["phase"] == "failed" and preview["install"]["rate_bytes_s"] == 0 and preview["error"] == "Download interrupted",
         repr(preview))
+  printed = []
+  with patch.object(a, "say", side_effect=printed.append):
+    a.cmd_status([])
+  check("plain status shows why setup stopped", "rebooted (Rebooted): Download interrupted" in printed, repr(printed))
   written = a.write_status(a.load_catalog(), profile, publish=False)["models"]["rebooted"]
   saved = a.load_installing("rebooted")
   check("write_status marks stale fresh setup failed, frees pull temp dir, and preserves partials and blobs",
