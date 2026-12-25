@@ -4826,7 +4826,7 @@ def cmd_use(argv):
     # over the record its caller wrote.
     record = load_installing(rid) or {}
     owner = record.get("pid")
-    if owner != os.getpid() and not (isinstance(owner, int) and _pid_alive(owner, record.get("boot_id"), record.get("pid_start"))):
+    if owner != os.getpid() and not _installing_pid_alive(record):
       update_installing(rid, pid=os.getpid())
   try:
     with Lock():
@@ -5399,44 +5399,23 @@ def updating_path(rid):
   return os.path.join(state_dir(), "updating", rid)
 
 
-def updating(rid):
-  """Whether an update of this model is under way: its marker names the process doing it, or
-  was left by the caller of a detached update whose unit is doing it."""
-  raw = _read(updating_path(rid)).strip()
-  if not raw:
+def updating(rid, worker_only=False):
+  """A detached launcher or its unit counts for status, but only a live worker owns the update."""
+  parts = _read(updating_path(rid)).split()
+  if not parts:
     return False
-  parts = raw.split()
-  now_boot = boot_id()
   if parts[0] == "detached":
-    recorded_boot = parts[3] if len(parts) > 3 else None
-    if recorded_boot and now_boot and recorded_boot != now_boot:
+    if worker_only:
       return False
-    if len(parts) > 1 and parts[1].isdigit():
-      start = parts[2] if len(parts) > 2 and parts[2].isdigit() else None
-      if _pid_alive(int(parts[1]), recorded_boot, start):
-        return True
-    return install_unit_active(rid)
-  if parts[0].isdigit():
+    parts = parts[1:]
+  if parts and parts[0].isdigit():
     start = parts[1] if len(parts) > 1 and parts[1].isdigit() else None
     recorded_boot = parts[2] if len(parts) > 2 else None
-    if recorded_boot and now_boot and recorded_boot != now_boot:
+    if recorded_boot and (now_boot := boot_id()) and recorded_boot != now_boot:
       return False
     if _pid_alive(int(parts[0]), recorded_boot, start):
       return True
-  return install_unit_active(rid)
-
-
-def _updating_pid_alive(rid):
-  """Whether the updating marker names a live update worker process (not a detached launcher)."""
-  raw = _read(updating_path(rid)).strip()
-  if not raw:
-    return False
-  parts = raw.split()
-  if not parts[0].isdigit():
-    return False
-  start = parts[1] if len(parts) > 1 and parts[1].isdigit() else None
-  recorded_boot = parts[2] if len(parts) > 2 else None
-  return _pid_alive(int(parts[0]), recorded_boot, start)
+  return not worker_only and install_unit_active(rid)
 
 
 def status_record(catalog, profile):
@@ -5762,7 +5741,7 @@ def cmd_update(argv):
     # until it acquires the lock; a detached unit takes over its launcher's record.
     marker = f"{os.getpid()} {process_start_time(os.getpid()) or '-'} {boot_id()}\n"
     existing = load_installing(rid)
-    if not _updating_pid_alive(rid):
+    if not updating(rid, worker_only=True):
       if existing is None or existing.get("phase") == "failed" or not installing_alive(rid, existing):
         write_atomic(updating_path(rid), marker)
         begin_installing(rid, (load_model(rid) or {}).get("recipe") or {})
@@ -5824,7 +5803,7 @@ def detach_update(rid, catalog, profile):
   systemctl("reset-failed", unit)
   # The panel shows it from now on; the unit's own process takes the marker over.
   marker = f"detached {os.getpid()} {process_start_time(os.getpid()) or '-'} {boot_id()}\n"
-  wrote_marker = not _updating_pid_alive(rid)
+  wrote_marker = not updating(rid, worker_only=True)
   if wrote_marker:
     write_atomic(updating_path(rid), marker)
   created_installing = installing_idle(rid)
@@ -6268,8 +6247,7 @@ def _installing_pid_alive(record):
   """Whether a non-failed installing record names a live setup/update worker process."""
   if not isinstance(record, dict) or record.get("phase") == "failed":
     return False
-  owner = record.get("pid")
-  return isinstance(owner, int) and _pid_alive(owner, record.get("boot_id"), record.get("pid_start"))
+  return _pid_alive(record.get("pid"), record.get("boot_id"), record.get("pid_start"))
 
 
 def load_installing(rid):
@@ -6383,16 +6361,7 @@ def update_installing(rid, **fields):
 
 def owns_installing(rid):
   record = load_installing(rid) or {}
-  if record.get("pid") != os.getpid():
-    return False
-  recorded_boot = record.get("boot_id")
-  now_boot = boot_id()
-  if recorded_boot and now_boot and recorded_boot != now_boot:
-    return False
-  recorded_start = record.get("pid_start")
-  if recorded_start is not None:
-    return str(recorded_start) == str(process_start_time(os.getpid()))
-  return True
+  return record.get("pid") == os.getpid() and _pid_alive(os.getpid(), record.get("boot_id"), record.get("pid_start"))
 
 
 def installing_idle(rid):
