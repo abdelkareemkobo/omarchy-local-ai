@@ -275,8 +275,47 @@ else:
   check("missing recommendation raises", False)
 rival = dict(gpu, family="amd-other")
 tied = dict(profile, gpus=[gpu, rival])
-raises("different GPU families tied for memory require selection", lambda: a.choose_gpu(tied), "--gpu")
-check("explicit GPU resolves a memory tie", a.choose_gpu(tied, "amd-other") == rival)
+check("the first of two GPUs tied for memory is chosen, unless --gpu names the other",
+      a.choose_gpu(tied) == gpu and a.choose_gpu(tied, "amd-other") == rival)
+
+# Several discrete cards: a setup without --gpu goes where it has room.
+nv_card = lambda family, uuid, gib: {"vendor": "nvidia", "family": family, "render_node": "", "unified": False, "memory_gib": gib,
+                                    "max_memory_gib": gib, "vram_class": int(gib), "compute_cap": "8.9", "nvidia_uuid": uuid}
+nv_big, nv_small, nv_twin = nv_card("nvidia-rtx4090", "GPU-big", 24.0), nv_card("nvidia-rtx3080-ti", "GPU-small", 12.0), nv_card("nvidia-rtx4090", "GPU-twin", 24.0)
+two_cards = {"platform": "x86", "ram_gib": 64.0, "ram_class": 64, "gpus": [nv_big, nv_small]}
+cards_cat = SimpleNamespace(root="", best={"class": []}, runtimes={"cuda-x86": dict(runtime, gpus=["nvidia-discrete"], compute_caps=["8.9"])},
+                            recipes={"cards": {"name": "Cards", "kind": "text", "runtime": "cuda-x86", "variant": [
+                              {"ctx": 131072, "peak_ram_gib": 4, "peak_gpu_gib": 11}, {"ctx": 65536, "peak_ram_gib": 4, "peak_gpu_gib": 8}]}})
+def card_placed(free, held=None, cards=two_cards, ctx=None, manifest=None):
+  with (patch.object(a, "free_memory", side_effect=lambda card: (50.0, free[card["nvidia_uuid"]])),
+        patch.object(a, "local_held_vram_gib", side_effect=lambda card: (held or {}).get(card["nvidia_uuid"], 0.0)),
+        patch.object(a, "load_model", return_value=manifest)):
+    return a.roomiest_card(cards_cat, "cards", cards, cards["gpus"][0], ctx)["nvidia_uuid"]
+check("a setup goes to the strongest card while it has room", card_placed({"GPU-big": 20.0, "GPU-small": 11.6}) == "GPU-big")
+check("a setup goes to the second card when the first is busy, with a smaller variant if need be",
+      card_placed({"GPU-big": 6.0, "GPU-small": 11.6}) == "GPU-small" and card_placed({"GPU-big": 6.0, "GPU-small": 9.0}) == "GPU-small")
+check("a card free now beats one that local models would have to leave, which beats none",
+      card_placed({"GPU-big": 6.0, "GPU-small": 11.6}, {"GPU-big": 16.0}) == "GPU-small"
+      and card_placed({"GPU-big": 6.0, "GPU-small": 9.0}, {"GPU-big": 16.0}, ctx=131072) == "GPU-big"
+      and card_placed({"GPU-big": 6.0, "GPU-small": 6.0}) == "GPU-big")
+check("a model set up on a card stays there when set up again",
+      card_placed({"GPU-big": 6.0, "GPU-small": 11.6}, manifest={"gpu": "nvidia-rtx4090", "gpu_device": "GPU-big"}) == "GPU-big")
+check("a model whose card is gone goes to the card with room",
+      card_placed({"GPU-big": 6.0, "GPU-small": 11.6}, manifest={"gpu": "nvidia-rtx5090", "gpu_device": "GPU-gone"}) == "GPU-small")
+twins = dict(two_cards, gpus=[nv_big, nv_twin])
+check("two cards of one family are told apart by id, and a replaced card gives way to its family",
+      card_placed({"GPU-big": 6.0, "GPU-twin": 20.0}, cards=twins) == "GPU-twin" and a.choose_gpu(twins, "GPU-twin") is nv_twin
+      and a.manifest_gpu(twins, {"gpu": "nvidia-rtx4090", "gpu_device": "GPU-twin"}) is nv_twin
+      and a.manifest_gpu(two_cards, {"gpu": "nvidia-rtx4090", "gpu_device": "GPU-twin"}) is nv_big)
+with (patch.object(a, "load_catalog", return_value=cards_cat), patch.object(a, "machine_profile", return_value=two_cards),
+      patch.object(a, "free_memory", side_effect=lambda card: (50.0, {"GPU-big": 6.0, "GPU-small": 9.0}[card["nvidia_uuid"]])),
+      patch.object(a, "local_held_vram_gib", return_value=0.0), patch.object(a, "load_measurement", return_value={}), patch.object(a, "detach_use", return_value=0) as detached):
+  a.cmd_use(["cards", "--detach"])
+  placed = detached.call_args.kwargs
+  a.cmd_use(["cards", "--detach", "--gpu", "nvidia-rtx4090"])
+  check("use sets up on the card with room, and --gpu keeps to the one it names",
+        placed["gpu"] is nv_small and placed["variant"]["ctx"] == 65536 and detached.call_args.kwargs["gpu"] is nv_big, repr(placed))
+
 with patch.object(a, "platform_name", return_value="aarch64-n1x"), patch.object(a, "amd_gpus", return_value=[]), patch.object(a, "intel_gpus", return_value=[]), patch.object(a, "meminfo", return_value={"MemTotal": 120 * 2**30}), \
      patch.object(a, "_nvidia_smi", return_value=[]):
   n1x = a.machine_profile()
