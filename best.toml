@@ -251,12 +251,16 @@ images = ["flux2-klein-4b-sdcpp-cuda-x86", "z-image-turbo-sdcpp-cuda-x86"]
 videos = ["minimax-h3-sdcpp-cuda-x86"]
 music = ["ace-step-1.5-turbo-acestep-cuda-x86"]
 
-# The 32 GB desktop RTX 5090 takes the laptop card's first pick, by the maintainer's choice and before a measurement of
-# its own: Glimmer peaked at 18.0 GiB on the laptop at 262K.
+# The 32 GB desktop RTX 5090 takes the laptop card's picks, all but Glimmer measured on it as well: Glimmer peaked at
+# 18.0 GiB on the laptop at 262K.
 [[class]]
 gpu = "nvidia-rtx5090"
 vram_class = 32
-recipes = ["muse-glimmer-1.5-30b-basalt-cuda-x86"]
+recipes = ["muse-glimmer-1.5-30b-basalt-cuda-x86", "qwen4-35b-a3b-basalt-cuda-x86", "inkling-2-mini-basalt-cuda-x86"]
+voice_brains = ["muse-glimmer-1.5-30b-basalt-cuda-x86", "qwen4-35b-a3b-basalt-cuda-x86", "inkling-2-mini-basalt-cuda-x86"]
+images = ["flux2-klein-4b-sdcpp-cuda-x86", "z-image-turbo-sdcpp-cuda-x86"]
+videos = ["minimax-h3-sdcpp-cuda-x86"]
+music = ["ace-step-1.5-turbo-acestep-cuda-x86"]
 
 # Qwen4 IQ4_XS reaches 128K on the 12 GB RTX 5070 Ti Laptop with 32 GB RAM by putting 29 expert layers in system RAM.
 [[class]]
