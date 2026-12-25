@@ -140,7 +140,9 @@ A first setup is listed before it has a manifest: its installing record
 how fast, rewritten twice a second. Once activation begins, the pending row
 of an activating model replaces it, and the record goes when the manifest is
 saved. A failed setup keeps its record, with the reason as `error`, until
-`remove` dismisses it. `use --detach` resolves and checks the recipe, then
+`remove` dismisses it. One whose process and unit are gone, after a crash or a
+reboot, reads as failed (`Download interrupted`): `use` resumes its partial files,
+and `remove` drops them. `use --detach` resolves and checks the recipe, then
 runs the setup in the transient user unit `omarchy-agent-local-use-<recipe>`,
 so it outlives the panel or terminal that asked for it. `remove` of a setup in
 progress cancels it, stopping that unit or the terminal's `use` process, and

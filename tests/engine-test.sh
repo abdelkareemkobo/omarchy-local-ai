@@ -2480,6 +2480,8 @@ waiting = Waiting()
 with patch.object(a, "load_catalog", return_value=cat), patch.object(a, "machine_profile", return_value=profile), patch.object(a, "compatibility", return_value=(variant, "")), patch.object(a, "load_model", return_value=None), patch.object(a, "Lock", return_value=waiting), patch.object(a, "_use_setup", return_value=0), patch.object(a, "write_status"):
   a.cmd_use([rid])
 check("a setup records its process before it waits for the lock", waiting.seen == os.getpid())
+another_setup = patch.object(a, "setup_process", return_value=True)
+another_setup.start()
 a.update_installing(rid, pid=os.getppid())
 second = Waiting()
 with patch.object(a, "load_catalog", return_value=cat), patch.object(a, "machine_profile", return_value=profile), patch.object(a, "compatibility", return_value=(variant, "")), patch.object(a, "load_model", return_value=None), patch.object(a, "Lock", return_value=second), patch.object(a, "_use_setup", return_value=0), patch.object(a, "write_status"):
@@ -2496,6 +2498,7 @@ with patch.object(a, "load_catalog", return_value=cat), patch.object(a, "machine
   except KeyboardInterrupt:
     pass
 check("interrupting a use still waiting leaves the active setup's record", (a.load_installing(rid) or {}).get("pid") == os.getppid())
+another_setup.stop()
 a.update_installing(rid, image=runtime["image"])
 with patch.object(a, "load_catalog", return_value=cat), patch.object(a, "machine_profile", return_value=profile), patch.object(a, "Lock", return_value=Waiting()), patch.object(a, "load_model", return_value=None), patch.object(a, "systemctl", return_value=SimpleNamespace(returncode=0, stdout="")), patch.object(a, "stop_setup_process"), patch.object(a, "write_status"), patch.object(a, "refresh_list_cache"), patch.object(a, "_remove_files", return_value=(0, [])) as removed:
   a.cmd_remove([rid])
@@ -2794,6 +2797,36 @@ a.clear_installing("retried")
 # Cancelling stops a model its setup already started and drops only its own partial downloads.
 staging = Path(a.data_dir(), "staging")
 staging.mkdir(parents=True, exist_ok=True)
+
+# A setup that a crash or reboot ended reads as failed, even once another program has its pid (#198, #219).
+orphan_pull = staging / "podman-pull-orphan"
+orphan_pull.mkdir()
+unit_state = lambda code: patch.object(a, "systemctl", return_value=SimpleNamespace(returncode=code, stdout=""))
+a.begin_installing("cut-off", {"name": "Cut Off"})
+a.update_installing("cut-off", phase="downloading", done_bytes=5, rate_bytes_s=4, partials=["a.part"], pull_tmp=orphan_pull.name)
+with unit_state(3):
+  check("a setup under way in this process is not interrupted", a.load_installing("cut-off")["phase"] == "downloading")
+cut_off = json.loads(Path(a.installing_path("cut-off")).read_text())
+a.write_atomic(a.installing_path("cut-off"), json.dumps(dict(cut_off, pid=os.getppid())))
+with unit_state(0):
+  check("a detached setup is under way while its unit runs", a.load_installing("cut-off")["phase"] == "downloading")
+with unit_state(3):
+  interrupted = a.load_installing("cut-off")
+  check("a setup whose process and unit are gone reads as interrupted, at its progress",
+        (interrupted["phase"], interrupted["error"], interrupted["done_bytes"], interrupted["rate_bytes_s"]) == ("failed", "Download interrupted", 5, 0), repr(interrupted))
+  with patch.object(a, "load_catalog", return_value=cat), patch.object(a, "machine_profile", return_value=profile), patch.object(a, "known_models", return_value=[]), \
+       patch.object(a, "say") as said:
+    a.cmd_status([])
+  check("status says a setup was interrupted", any("Cut Off): setup failed: Download interrupted" in call.args[0] for call in said.call_args_list), repr(said.call_args_list))
+  a.write_atomic(a.updating_path("cut-off"), f"{os.getppid()}\n")
+  check("an update whose process and unit are gone is over", not a.updating("cut-off"))
+  os.unlink(a.updating_path("cut-off"))
+  a.begin_installing("cut-off", {"name": "Cut Off"})
+retried = a.load_installing("cut-off")
+check("a retry starts over, keeping only what remove needs to clean up",
+      retried["phase"] == "waiting" and retried["done_bytes"] == 0 and retried["partials"] == ["a.part"] and not orphan_pull.exists(), repr(retried))
+a.clear_installing("cut-off")
+
 mine, other = "a" * 64 + ".part", "b" * 64 + ".part"
 (staging / mine).write_bytes(b"x" * 10)
 (staging / other).write_bytes(b"y" * 10)

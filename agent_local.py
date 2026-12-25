@@ -5248,7 +5248,7 @@ def cmd_use(argv):
     # of the same recipe leaves a live owner in place; a detached unit takes
     # over the record its caller wrote.
     owner = (load_installing(rid) or {}).get("pid")
-    if not (isinstance(owner, int) and owner != os.getpid() and os.path.exists(f"/proc/{owner}")):
+    if not setup_process(owner):
       update_installing(rid, pid=os.getpid())
   try:
     with Lock():
@@ -5259,7 +5259,7 @@ def cmd_use(argv):
         variant, _ = admit_voice_variant(catalog.recipes[rid], variant, profile, gpu, args.ctx)
         require_idle_voice_unit(rid)
         owner = (load_installing(rid) or {}).get("pid")
-        if isinstance(owner, int) and owner != os.getpid() and os.path.exists(f"/proc/{owner}"):
+        if owner != os.getpid() and setup_process(owner):
           raise LocalError(f"{rid} is already being set up")
         begin_installing(rid, catalog.recipes[rid], measured_load)
         fresh = True
@@ -5842,7 +5842,7 @@ def updating(rid):
   pid = _read(updating_path(rid)).strip()
   if not pid:
     return False
-  if pid.isdigit() and os.path.exists(f"/proc/{pid}"):
+  if pid.isdigit() and setup_process(int(pid)):
     return True
   return systemctl("is-active", "--quiet", install_unit(rid)).returncode == 0
 
@@ -6116,6 +6116,9 @@ def cmd_status(argv):
     say("No local model has been set up. Run: omarchy models use best text")
     return 0
   for rid, model in record["models"].items():
+    if (model.get("install") or {}).get("phase") == "failed":
+      say(f"{rid} ({model['name']}): setup failed: {model['error']}")
+      continue
     state = {"active": "running", "activating": "loading", "deactivating": "stopping"}.get(model["unit"], model["unit"])
     say(f"{rid} ({model['name']}) on {model['runtime']}: {state}")
     say(f"  endpoint {model['endpoint']} · model id {rid}" + (f" · context {model['ctx']}" if model["ctx"] else f" · {model['kind']}"))
@@ -6174,6 +6177,7 @@ def cmd_update(argv):
         if manifest is None or not pending_update(manifest, catalog, profile):
           say(f"{rid} is up to date")
           continue
+        update_installing(rid, pid=os.getpid())
         was_running = unit_active(rid)
         default = _read(os.path.join(state_dir(), "last"))
         ctx = manifest["variant"].get("ctx")
@@ -6588,13 +6592,19 @@ def removing_path(rid):
   return os.path.join(state_dir(), "removing", rid)
 
 
+def setup_process(pid, commands=("use", "update")):
+  """Whether `pid` is this process or another of the engine's, setting a model up: a crash or
+  reboot leaves pids behind that other programs reuse."""
+  if pid == os.getpid():
+    return True
+  cmdline = _read(f"/proc/{pid}/cmdline").split("\0")
+  return any(command in cmdline for command in commands) and any(part.endswith(("omarchy-local-ai", "agent_local.py")) for part in cmdline)
+
+
 def stop_setup_process(pid):
   """A setup run from a terminal, which has no unit to stop: ends it if the
   pid still belongs to this engine's use command."""
-  if not isinstance(pid, int) or pid <= 1 or pid == os.getpid():
-    return
-  cmdline = _read(f"/proc/{pid}/cmdline").split("\0")
-  if "use" not in cmdline or not any(part.endswith(("omarchy-local-ai", "agent_local.py")) for part in cmdline):
+  if not isinstance(pid, int) or pid <= 1 or pid == os.getpid() or not setup_process(pid, ("use",)):
     return
   try:
     os.kill(pid, signal.SIGTERM)
@@ -6626,12 +6636,19 @@ def install_unit(rid):
 
 
 def load_installing(rid):
+  """The record of a setup, read as failed when a crash or reboot ended it: its process is gone, and
+  so is the unit of a detached one. A retry resumes its partial files, and `remove` drops them."""
   try:
     with open(installing_path(rid)) as handle:
       record = json.load(handle)
   except (OSError, ValueError):
     return None
-  return record if isinstance(record, dict) and record.get("phase") in INSTALL_PHASES else None
+  if not isinstance(record, dict) or record.get("phase") not in INSTALL_PHASES:
+    return None
+  if (record["phase"] != "failed" and not setup_process(record.get("pid"))
+      and systemctl("is-active", "--quiet", install_unit(rid)).returncode != 0):
+    record.update(phase="failed", rate_bytes_s=0, error="Download interrupted")
+  return record
 
 
 def installing_models():
@@ -6653,8 +6670,12 @@ def begin_installing(rid, recipe, load_seconds=None):
   record = {"name": recipe.get("name", rid), "kind": kind, "vendor": recipe.get("vendor", ""),
             **({"vocals": bool(recipe.get("vocals", True))} if kind == "music" else {}),
             "phase": "waiting", "done_bytes": 0, "total_bytes": 0, "rate_bytes_s": 0,
-            "since_ms": int(time.time() * 1000), "error": "", "expected_load_seconds": load_seconds}
+            "since_ms": int(time.time() * 1000), "error": "", "expected_load_seconds": load_seconds, "pid": os.getpid()}
   with _INSTALLING_LOCK:
+    # What the attempt before it left behind, for `remove` to find if this one fails early.
+    previous = load_installing(rid) or {}
+    _remove_pull_tmp(previous)
+    record.update({key: previous[key] for key in ("partials", "image", "pair") if key in previous})
     write_atomic(installing_path(rid), json.dumps(record) + "\n")
     publish_installing(rid, record)
   return record
