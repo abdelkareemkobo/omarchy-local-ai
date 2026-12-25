@@ -20,6 +20,9 @@ BORROWED = {
 RUNNERS = {
   "amd64": "namespace-profile-linux-amd64-16x32",
   "arm64": "namespace-profile-linux-arm64-16x32",
+  # Apple's CPUs, for the builds that mostly wait for one core: Zig compiles an engine on one, which takes the machines
+  # above over twice as long as GitHub's.
+  "apple": "namespace-profile-untrusted-arm64-apple-12x32",
   # For builds that run what they have just compiled for the Spark's Cortex-X925, which Namespace's ARM machines can't.
   "spark": "ubuntu-24.04-arm",
 }
