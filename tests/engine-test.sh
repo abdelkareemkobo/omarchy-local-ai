@@ -1189,7 +1189,7 @@ with patch.object(a, "meminfo", return_value={"MemTotal": 30 * 2**30, "MemAvaila
 with patch.object(a, "meminfo", return_value={"MemTotal": 30 * 2**30, "MemAvailable": 6 * 2**30, "MemFree": 2 * 2**30}), \
      patch.object(a.time, "sleep"), patch.object(a, "top_memory_users", return_value="browser (16 GiB)"):
   check("start_fit rejects a model whose host RAM exceeds free host RAM even when UMA VRAM is free",
-        a.start_fit({"variant": big_unified_v}, uma96_profile) == (False, "Not enough memory"))
+        a.start_fit({"variant": big_unified_v}, uma96_profile) == (False, "Needs 8 GiB host RAM (only 6.0 GiB free)"))
   raises("check_headroom reports host RAM shortage outside UMA VRAM",
          lambda: a.check_headroom(big_unified_v, uma96_raised), "host RAM outside UMA VRAM")
   with patch.object(a, "known_models", return_value=["other"]), \
@@ -1208,7 +1208,7 @@ with patch.object(a, "meminfo", return_value={"MemTotal": 30 * 2**30, "MemAvaila
         a.free_memory(uma96_raised) == (47.0, 49.0), str(a.free_memory(uma96_raised)))
   check("start_fit admits a second model spilling into GTT when host RAM covers spillover, and rejects one that doesn't",
         a.start_fit({"variant": {"peak_ram_gib": 42, "peak_gpu_gib": 40}}, uma96_profile) == (True, "")
-        and a.start_fit({"variant": {"peak_ram_gib": 48, "peak_gpu_gib": 46}}, uma96_profile) == (False, "Not enough memory"))
+        and a.start_fit({"variant": {"peak_ram_gib": 48, "peak_gpu_gib": 46}}, uma96_profile) == (False, "Needs 48 GiB memory (only 47.0 GiB free)"))
 # GTT spillover on 64 GiB UMA (VRAM full, 29 GiB GTT used, 17 GiB MemAvailable) does not double-count gtt_used.
 uma64_sysfs = Path(os.environ["HOME"]) / "amd-uma64-sysfs"
 uma64_sysfs.mkdir()
