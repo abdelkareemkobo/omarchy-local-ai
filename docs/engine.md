@@ -146,6 +146,8 @@ so it outlives the panel or terminal that asked for it. `remove` of a setup in
 progress cancels it, stopping that unit or the terminal's `use` process, and
 drops what it fetched.
 
+A first setup chooses its variant again after the download, at the same context (for Voice, any
+context unless `--ctx` names one), as something else may have taken memory meanwhile.
 If a new setup cannot start because memory is busy, its manifest and unit are
 saved with `unchecked = true`. Its first plain `start [recipe]` performs the
 post-start authentication and model-ID checks; failure stops it and retains the

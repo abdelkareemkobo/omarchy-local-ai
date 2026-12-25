@@ -5386,6 +5386,12 @@ def _use_setup(rid, variant, args, catalog, profile, gpu, fresh, measured_load=N
       # Until the manifest exists, removal knows the image from the record.
       update_installing(rid, image=runtime["image"])
     ensure_image(runtime["image"], progress, expected_layers=image_plan, rid=rid)
+  if fresh:
+    # Something else may have taken memory during the download: choose again from the setups that fit now.
+    chosen = variant
+    variant = voice_variant(recipe, chosen, profile, gpu, args.ctx) if for_voice else roomy_variant(recipe, chosen, profile, gpu)
+    if variant is not chosen:
+      say(f"Free memory changed during the download: using the variant sized for {variant['peak_gpu_gib'] or variant['peak_ram_gib']:g} GiB")
   key = ensure_key()
   if runtime.get("pair"):
     if not profile.get("pair"):

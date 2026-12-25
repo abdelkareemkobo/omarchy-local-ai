@@ -4208,6 +4208,52 @@ voice_cpu_rows = {row["id"]: row for row in a.recipe_listing(voice_cat, cpu_only
 check("recipe_listing marks the cpu voice pick as best and available on a CPU-only machine",
       voice_cpu_rows["parakeet-kokoro-voice"]["available"] and voice_cpu_rows["parakeet-kokoro-voice"]["best"], repr(voice_cpu_rows))
 
+# A first setup chooses its variant again after the download, when free memory may have dropped (#265).
+drop_gpu = {"vendor": "amd", "family": "amd-gfx1200", "unified": False, "vram_gib": 16.0, "memory_gib": 16.0,
+            "max_memory_gib": 16.0, "vram_class": 16, "render_node": "/dev/dri/renderD128"}
+drop_profile = {"platform": "x86", "ram_class": 64, "ram_gib": 64.0, "gpus": [drop_gpu]}
+drop_big = {"ctx": 65536, "peak_ram_gib": 4, "peak_gpu_gib": 15}
+drop_small = {"ctx": 65536, "peak_ram_gib": 4, "peak_gpu_gib": 12}
+drop_short = {"ctx": 32768, "peak_ram_gib": 4, "peak_gpu_gib": 12}
+drop_catalog = SimpleNamespace(root=img_catalog.root, runtimes={"server": runtime}, best={"class": []}, recipes={
+  "drop-same": dict(recipe, variant=[drop_big, drop_small]), "drop-short": dict(recipe, variant=[drop_big, drop_short])})
+def setup_after_drop(argv, after, before=15.5, held=0.0):
+  """The variant a first setup keeps, and whether it started, when free VRAM changes during its download."""
+  rid = argv[-1]
+  free = [before]
+  def download(*_, **__):
+    free[0] = after
+    return "d" * 16
+  with a.contextlib.ExitStack() as stack:
+    for name, value in (("load_catalog", drop_catalog), ("machine_profile", drop_profile), ("preflight", None), ("build_artifacts", ([], {"model": "model.gguf"})),
+                        ("ensure_key", "test-key"), ("ensure_image", None), ("unit_active", False), ("local_held_vram_gib", held), ("reclaim_page_cache", None),
+                        ("write_unit_files", None), ("refresh_list_cache", None), ("write_status", None), ("prune_filesets", None), ("top_memory_users", "desktop (3 GiB)")):
+      stack.enter_context(patch.object(a, name, return_value=value))
+    stack.enter_context(patch.object(a, "free_memory", side_effect=lambda _: (40.0, free[0])))
+    stack.enter_context(patch.object(a, "materialize", side_effect=download))
+    stack.enter_context(patch.object(a, "activate", side_effect=lambda manifest, *_, **__: manifest.update(observed={"load_seconds": 1.0})))
+    stack.enter_context(patch.object(a, "memory_used_gib", return_value=1))
+    stack.enter_context(patch.object(a.time, "sleep"))
+    a.cmd_use(argv)
+  manifest = a.load_model(rid)
+  os.unlink(a.model_manifest_path(rid))
+  return manifest["variant"], not manifest.get("unchecked"), manifest
+kept, started, manifest = setup_after_drop(["drop-same"], 13.0)
+check("a first setup starts the smaller variant when VRAM fills during its download, with no update to the larger one",
+      kept == drop_small and started and a.pending_update(manifest, drop_catalog, drop_profile) is None)
+for label, argv, after, held, expected in (
+  ("keeps its variant while there is room", ["drop-same"], 15.5, 0.0, (drop_big, True)),
+  ("keeps its variant, stopped, when local models hold the room it needs", ["drop-same"], 12.0, 4.0, (drop_big, False)),
+  ("starts the smaller variant when stopping local models would not be enough", ["drop-same"], 12.0, 2.0, (drop_small, True)),
+  ("keeps its variant, stopped, when nothing smaller fits", ["drop-same"], 8.0, 0.0, (drop_big, False)),
+  ("keeps its context", ["drop-short"], 13.0, 0.0, (drop_big, False)),
+  ("for Voice never waits for local models", ["--for-voice", "drop-same"], 13.0, 4.0, (drop_small, True)),
+  ("for Voice may shorten its context", ["--for-voice", "drop-short"], 13.0, 0.0, (drop_short, True)),
+  ("for Voice keeps a context named with --ctx", ["--for-voice", "--ctx", "65536", "drop-short"], 13.0, 0.0, (drop_big, False)),
+):
+  result = setup_after_drop(argv, after, held=held)[:2]
+  check(f"a first setup {label}", result == expected, repr(result))
+
 # The images a change builds in CI.
 workflows = Path(os.environ["ENGINE_ROOT"]) / ".github"
 if (workflows / "images.py").is_file():
