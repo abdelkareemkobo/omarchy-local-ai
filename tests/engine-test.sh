@@ -900,6 +900,14 @@ check("a runtime's gpus must be vendors or GPU classes its devices reach",
       and any("can't be reached" in e for e in a.validate_runtime("server", dict(runtime, gpus=["amd"], run={"devices": []}))))
 check("GPU peak exceeding capacity does not fit", not a.fits(dict(variant, peak_gpu_gib=49), profile, gpu)[0])
 check("RAM fit preserves desktop reserve", not a.fits(dict(variant, peak_ram_gib=57), profile, gpu)[0])
+near_8gb_gpu = {"vendor": "nvidia", "family": "nvidia-rtx5070-laptop", "memory_gib": 7.96, "max_memory_gib": 7.96, "unified": False}
+check("a memory shortfall never rounds up to what the model needs",
+      a.fits({"peak_ram_gib": 4, "peak_gpu_gib": 8}, profile, near_8gb_gpu) == (False, "needs 8 GiB GPU-addressable memory, this GPU has 7.9")
+      and "this machine has 15.9;" in a.fits({"peak_ram_gib": 8, "peak_gpu_gib": 4}, dict(profile, ram_gib=15.96), gpu)[1]
+      and "7.9 GiB" in str(a.gpu_short_error({"peak_ram_gib": 4, "peak_gpu_gib": 8}, near_8gb_gpu)))
+with patch.object(a, "free_memory", return_value=(20.0, 7.96)), patch.object(a, "top_memory_users", return_value="app (1 GiB)"), patch.object(a.time, "sleep"):
+  raises("a start's GPU shortfall never rounds up either",
+         lambda: a.check_headroom({"peak_ram_gib": 4, "peak_gpu_gib": 8}, dict(gpu, memory_gib=8.0)), "and 7.9 GiB GPU are free.")
 with patch.object(a, "free_memory", return_value=(1, 1)), patch.object(a, "top_memory_users", return_value="browser (12 GiB), editor (4 GiB)"), patch.object(a.time, "sleep"):
   raises("headroom failure lists largest memory users", lambda: a.check_headroom(variant, gpu), "browser (12 GiB), editor (4 GiB)")
 
@@ -1976,7 +1984,15 @@ check("a failed first paired start still shows rank 1's log", "rank1 failed" in 
 os.unlink(a.installing_path("crashy"))
 
 # The default root must work without an Omarchy checkout or a catalog override.
-check("installed catalog loads and validates from the engine directory", not a.load_catalog().errors() and a.load_catalog().root == os.environ["ENGINE_ROOT"])
+installed = a.load_catalog()
+check("installed catalog loads and validates from the engine directory", not installed.errors() and installed.root == os.environ["ENGINE_ROOT"])
+amd8 = {"vendor": "amd", "family": "amd-gfx1012", "memory_gib": 7.98, "unified": False}
+apu16 = {"vendor": "amd", "family": "amd-strix-point", "memory_gib": 7.5, "unified": True}
+ace_fit = lambda rid, card: a.compatibility(installed, rid, {"platform": "x86", "ram_gib": 15.5, "gpus": [card]}, card)
+check("ACE-Step fits 8 GB cards, which report a little less",
+      ace_fit("ace-step-1.5-turbo-acestep-cuda-x86", dict(near_8gb_gpu, compute_cap="12.0"))[0] and ace_fit("ace-step-1.5-turbo-acestep", amd8)[0])
+check("an integrated GPU's shortfall is that of the variant sized for it",
+      ace_fit("ace-step-1.5-turbo-acestep", apu16)[1].startswith("needs 8 GiB GPU-addressable memory, this GPU has 7.5"))
 root = Path(os.environ["HOME"])
 repo = root / "catalog-fixture"
 repo.mkdir()
