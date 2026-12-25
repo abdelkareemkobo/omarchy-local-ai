@@ -265,7 +265,7 @@ Spark answering on the cable's IPv6 link-local all-nodes address before `link se
 `{state: "available", address, host}` (`host` from mDNS, may be null). `refresh` and
 `link` probe it; `link setup` with no peer named sets up the available one. The
 package installs [system/90-omarchy-local-ai-link](../system/90-omarchy-local-ai-link)
-to `/etc/NetworkManager/dispatcher.d/`: when a ConnectX-7 port comes up it runs
+to `/usr/lib/NetworkManager/dispatcher.d/`: when a ConnectX-7 port comes up it runs
 `link notify` for each logged-in user, which announces a newly available Spark once,
 with a notification whose action opens `link setup` in a terminal. Each model contains:
 

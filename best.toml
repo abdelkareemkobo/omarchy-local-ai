@@ -206,8 +206,8 @@ gpu = "amd-strix-point"
 ram_class = 64
 videos = ["minimax-h3-sdcpp"]
 
-# With 96 GB there is room for Qwen4 on Gufo beside a desktop and a video model. It decodes at 40 to 42 tok/s
-# and reads prompts at 997, against Inkling's 21 and 275.
+# With 96 GB, Qwen4 on Gufo decodes at 40 to 42 tok/s and reads prompts at 997, against Inkling's 21 and 275. Its
+# prompt cache takes the room a video model would need, so making video means stopping it first.
 [[class]]
 gpu = "amd-strix-point"
 ram_class = 96
