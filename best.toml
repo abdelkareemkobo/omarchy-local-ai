@@ -192,8 +192,8 @@ music = ["ace-step-1.5-turbo-acestep"]
 
 # On Strix Point (Ryzen AI 9 HX 370 / Radeon 890M), Inkling 2 Mini's GSQ-RCO IQ3_S build runs
 # via Vulkan RADV in ~18 GiB at load (131K context on 32 GB, 256K on 64 GB), alongside image and
-# music generation via Vulkan. 64 GB adds MiniMax H3 video generation and a faster text
-# model (inheriting images and music from 32 GB).
+# music generation via Vulkan. 64 GB adds MiniMax H3 video generation (inheriting text, images
+# and music from 32 GB).
 [[class]]
 gpu = "amd-strix-point"
 ram_class = 32
@@ -204,9 +204,14 @@ music = ["ace-step-1.5-turbo-acestep"]
 [[class]]
 gpu = "amd-strix-point"
 ram_class = 64
-# Qwen4 on Gufo decodes at 40 to 42 tok/s and reads prompts at 997, against Inkling's 21 and 275.
-recipes = ["qwen4-35b-a3b-gufo", "inkling-2-mini-llamacpp"]
 videos = ["minimax-h3-sdcpp"]
+
+# With 96 GB there is room for Qwen4 on Gufo beside a desktop and a video model. It decodes at 40 to 42 tok/s
+# and reads prompts at 997, against Inkling's 21 and 275.
+[[class]]
+gpu = "amd-strix-point"
+ram_class = 96
+recipes = ["qwen4-35b-a3b-gufo", "inkling-2-mini-llamacpp"]
 
 # On an RX 9060 XT (16 GB VRAM, 16 GB RAM), every model sits in the card's own VRAM through the
 # same Vulkan images as the APUs: Inkling 2 Mini's IQ3_S build at 64K context with a q8_0 KV cache
