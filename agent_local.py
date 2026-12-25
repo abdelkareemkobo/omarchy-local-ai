@@ -5657,6 +5657,8 @@ def pending_update(manifest, catalog, profile):
       setup = (manifest["roles"], gpu, manifest["fileset"])
       # A pair's workers are started from its manifest's own pair table, not the unit.
       change["settings"] = (runtime.get("pair") != manifest["runtime"].get("pair")
+                            # What starting it asks of the machine's memory.
+                            or variant != manifest["variant"]
                             or runtime.get("warmup") != manifest["runtime"].get("warmup")
                             # What the agent overlays are written from, beside the server's own settings.
                             or recipe.get("reasoning_efforts") != manifest["recipe"].get("reasoning_efforts")

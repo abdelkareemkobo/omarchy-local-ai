@@ -2160,6 +2160,10 @@ check("only the key can map a file argument", any("only the key" in error for er
 override_keyfile = dict(recipe, server={"args": ["--api-key-file=/models/other"]})
 check("recipe args cannot override the key file", any("is set by Omarchy" in error for error in a.validate_recipe("model", override_keyfile, {"server": keyfile})))
 check("a new warm-up is an update", update_for(recipe, dict(runtime, warmup={"prompts": 1, "pieces": 20000})) == {"image": False, "weights": False, "settings": True, "download_bytes": None})
+lighter = dict(manifest["variant"], peak_ram_gib=manifest["variant"]["peak_ram_gib"] - 1)
+with patch.object(a, "choose_gpu", return_value=gpu), patch.object(a, "compatibility", return_value=(lighter, "")):
+  check("a variant that now asks for less memory is an update",
+        a.pending_update(manifest, SimpleNamespace(recipes={"current": recipe}, runtimes={recipe["runtime"]: runtime}), profile)["settings"])
 check("a recipe the catalog dropped has no update", a.pending_update(manifest, SimpleNamespace(recipes={}, runtimes={}), profile) is None)
 # A variant set up for the room a shared card had is kept: the larger one the catalog picks is no
 # update, until the recipe stops listing the one that was set up.
@@ -2383,6 +2387,12 @@ a.begin_installing("timed", {"name": "Timed"}, 48.0)
 check("a setup's row carries the catalog's load time for the panel's bar", json.loads(Path(a.state_dir(), "status.json").read_text())["models"]["timed"]["expected_load_seconds"] == 48.0)
 a.clear_installing("timed")
 check("a first start runs against the catalog's load time", a.expected_load_seconds("never-started", {"measured_load_seconds": 48.0}) == 48.0)
+
+# A discrete card holds the weights in its VRAM, so it asks little of a machine's RAM (#155).
+r9700 = {"vendor": "amd", "family": "amd-gfx1201", "memory_gib": 31.86, "unified": False}
+for shared_rid, ctx in (("inkling-2-mini-llamacpp", 262144), ("muse-glimmer-1.5-30b-llamacpp", 262144), ("qwen4-35b-a3b-llamacpp", 262144), ("minimax-h3-sdcpp", None)):
+  fit = a.compatibility(a.load_catalog_dir(os.environ["ENGINE_ROOT"]), shared_rid, {"platform": "x86", "ram_gib": 30.75, "gpus": [r9700]}, r9700)[0]
+  check(f"{shared_rid} fits a 32 GB card beside 32 GB of RAM", fit and fit.get("ctx") == ctx and a.discrete_variant(fit), repr(fit))
 
 # A failed first setup keeps its row with the reason, and remove dismisses it.
 a.clear_installing(rid)

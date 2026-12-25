@@ -47,6 +47,11 @@ lora = "loras/minimax_h3_fl2v_turbo_4step_v1.0_768p_comfyui_bf16.safetensors"
 peak_ram_gib = 25
 peak_gpu_gib = 23
 
+# On a discrete card the weights sit in its VRAM, not RAM.
+[[variant]]
+peak_ram_gib = 8
+peak_gpu_gib = 23
+
 # Clips are 24 fps, up to the 15 s H3 is made for. With Flash Attention and VAE tiling, peak GPU
 # memory stays flat at 19.6-19.7 GiB between 56 and 124 frames, and host RAM grows by ~0.7 GiB
 # over those 68 frames (~0.01 GiB/frame, budgeted at 0.02).
