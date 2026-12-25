@@ -1,7 +1,7 @@
 {
   "acestep": {"runners": ["amd64"], "check": "command -v ace-server"},
   "acestep-cuda": {"runners": ["arm64"], "check": "command -v ace-server"},
-  "acestep-cuda-x86": {"runners": ["amd64"], "check": "command -v ace-server && ! ldd /usr/bin/ace-server | grep 'not found' | grep -qv 'libcuda\\.so\\.1'"},
+  "acestep-cuda-x86": {"runners": ["amd64"], "check": "ldd /usr/bin/libggml-cuda.so >/dev/null && ! { ldd /usr/bin/ace-server; ldd /usr/bin/libggml-cuda.so; } | grep 'not found' | grep -qv 'libcuda\\.so\\.1' && ace-server --models /tmp --device __probe__ 2>&1 | grep 'Available:.*CPU'"},
   "basalt-cuda": {"runners": ["arm64"], "check": "basalt --version && command -v basalt-serve basalt-ready && /opt/basalt/.venv/bin/python -c 'import numpy, jinja2, regex, yaml, PIL, pypdf, psutil' && ! ldd /opt/basalt/bin/basalt /opt/basalt/bin/basalt-vision | grep 'not found' | grep -qv 'libcuda\\.so\\.1'"},
   "basalt-cuda-x86": {"runners": ["amd64"], "check": "basalt --version && command -v basalt-serve basalt-ready && /opt/basalt/.venv/bin/python -c 'import numpy, jinja2, regex, yaml, PIL, pypdf, psutil' && ! ldd /opt/basalt/bin/basalt /opt/basalt/bin/basalt-vision | grep 'not found' | grep -qv 'libcuda\\.so\\.1'"},
   "gufo": {"runners": ["amd64"], "check": "gufo --version && command -v serve caddy"},
