@@ -28,15 +28,21 @@ Every other restriction holds on both machines: read-only root and model mounts,
 capabilities dropped, `NoNewPrivileges`, and only the GPU and `/dev/infiniband`.
 
 The host key is mode 0600 and passed as a Podman secret, never embedded in a unit.
-Runtimes taking a key argument must explicitly opt in and use the engine's Bash
+Runtimes with a `key = { file_arg = "--api-key-file" }` input receive the secret as a 0600 mount at `/tmp/omarchy-local-api-key` and get its path as the argument.
+Runtimes taking the key itself as an argument must explicitly opt in and use the engine's Bash
 substitution inside the container; installation warns that local process listings
 can expose it. Post-start checks require the server to reject an unauthenticated
 request, accept the key and serve the recipe: for an OpenAI runtime (`api = "openai"`, the
 default) `/v1/models` advertises the recipe ID; for stable-diffusion.cpp's sd-server
-(`api = "sdcpp"`), which lists no recipe ID, `/sdcpp/v1/models/status` reports `state: "ready"`;
+(`api = "sdcpp"`), which lists no recipe ID, `/sdcpp/v1/models/status` reports `state: "ready"` or `state: "configured"` with `origin: "command_line"` on builds that load the startup model on demand;
 for acestep.cpp's ace-server (`api = "acestep"`), which loads a model only when asked for a
 song, `/props` lists every model a song takes; for Stable Audio 3's sa3-server (`api = "sa3"`),
-`/props` likewise lists its DiT, decoder, text encoder and tokenizer.
+`/props` likewise lists its DiT, decoder, text encoder and tokenizer; for voice servers
+(`api = "voice"`), `/props` lists all four required model parts: speech-to-text (`stt`),
+text-to-speech (`tts`), voice activity detection (`vad`) and turn detection (`turn`).
+A recognition-only Voice runtime (`api = "voice-recognition"`) needs STT, VAD and turn detection. Its `/props` response lists an empty `tts_languages` array and no TTS model. A localized recommendation needs a recognition measurement for its exact image and GPU.
+
+When sending a language hint directly to the runtime, use the code advertised by `stt_languages` in `/props`. The catalog's Filipino locale is `fil`, and the published Whisper runtimes advertise `tl`. The Omarchy Voice client maps the locale to the advertised spelling.
 A failed activation stops
 the new unit and restores that recipe's previous unit and running state.
 
@@ -46,18 +52,23 @@ mapped standard inputs. Catalog strings and paths are validated before use.
 
 ## Catalog formats
 
+Voice recommendations use a language table such as `voice = { en = ["parakeet-kokoro-voice"] }`. Each language inherits its hardware class independently, and the engine tries a fitting CPU recipe when no GPU recipe for that language fits. `omarchy models use best voice --language da` asks for Danish. A voice recipe declares its supported output languages in `voice_languages`. A legacy recipe or list with no language declaration serves English.
+
+Localized Voice recommendations require a spoken-language check in the measurement for the runtime image and GPU. Run `tools/bench <recipe> --language da --voice-replies bench/voice-da.txt --voice-language-id-cache /path/to/cache` in a Python environment with SpeechBrain 1.0.3, Hugging Face Hub 0.34.4 and matched PyTorch and torchaudio 2.8 packages. The benchmark joins the clauses in playback order and classifies every complete reply with the pinned VoxLingua107 model after measuring synthesis. A complete reply gives the classifier more spoken context than a short clause. `python3 tools/voice_language_id.py --language da --cache /path/to/cache samples/*.ogg` applies the same check to listening samples using FFmpeg. A localized server can declare an ordered list of requestable presets for each language in `/props.tts_presets`, with the default first.
+
 The real records are the examples and source of values:
 
 | Path | Rules |
 | --- | --- |
 | [catalog.toml](../catalog.toml) | The catalog schema, 1. |
-| [recipes/](../recipes/) | Name, runtime, pinned artifacts, measured hardware, context variants, sampling and optional server arguments. `kind` is `text` (the default: chat models for the agents) `image` (image generation, whose variants may omit `ctx`), `video` (clips) or `music` (songs; `vocals = false` marks an instrumental-only model), which run like image models. Vendor names the panel logo; architecture is `dense` or `moe`; `input` is `["text"]` (the default) or `["text", "image"]`, which the agent overlays declare so agents can send screenshots. `reasoning_efforts` lists the reasoning efforts a text model's chat template takes (of `minimal`, `low`, `medium`, `high`, `xhigh`, `max`), for one that refuses the rest with a 400: pi's overlay then maps each of its thinking levels to the nearest effort listed, the higher of two as near, and offers `xhigh` and `max` only when listed. `experimental = true` keeps a recipe for trying by name: `list` and the panel leave it out until it's set up (`list --experimental` shows it), `use <recipe>` says so, and `best.toml` can't recommend it. It needs the same pinned image, review and measurement as any other. `retired = true` marks a recipe no longer offered, kept so a setup of it keeps working: `list` and the panel leave it out the same way (`list --retired` shows it), and `best.toml` can't recommend it. A recipe is one or the other, not both. |
-| [runtimes/](../runtimes/) | Digest-pinned image, `gpus` (the vendors, `amd`, `intel` or `nvidia`, GPU classes such as `amd-strix-halo`, `nvidia-discrete` for discrete NVIDIA GPUs, or `["cpu"]` for CPU-only runtimes with no GPU devices, each reachable through its devices), optional `compute_caps` (e.g. `["8.6", "8.9", "12.0+"]`, gating CUDA images to the compute capabilities their kernels were built for), tier, port, command, standard input mappings, reserved options, nonempty `health.probe` argv and `api` (`openai`, the default, `sdcpp`, `acestep` or `sa3`), which selects the post-start check; an `openai` runtime must map `alias`. A paired runtime adds `listen` (its bind flags), `@PORT@` in its probe and a `[pair]` table: `nodes = 2`, `master_port`, optional `prepare` and `worker` commands (without one, rank 1 runs the head's own invocation, for servers that compare the ranks' arguments), an optional served `model` under `/prepared`, an optional `state` path where each rank's folder is mounted writable for the server's caches (else read-only at `/prepared`), and `env`, `head_env` and `worker_env` (any names but the link's `NCCL_SOCKET_IFNAME`, `NCCL_IB_HCA` and `NCCL_IB_GID_INDEX`, which the engine sets), whose values may hold `@RANK@`, `@WORLD@`, `@MASTER_ADDR@`, `@MASTER_PORT@`, `@CTX@`, `@RDMA_DEVICES@`, `@GID_INDEX@` and `@SOCKET_IFNAME@`. |
+| [recipes/](../recipes/) | Name, runtime, pinned artifacts, measured hardware, context variants, sampling and optional server arguments. `kind` is `text` (the default: chat models for the agents), `image` (image generation, whose variants may omit `ctx`), `video` (clips), `music` (songs; `vocals = false` marks an instrumental-only model), or `voice` (speech-to-text, text-to-speech, VAD and turn detection), which run like image models. Vendor names the panel logo; architecture is `dense` or `moe`; `input` is `["text"]` (the default) or `["text", "image"]`, which the agent overlays declare so agents can send screenshots. `reasoning_efforts` lists the reasoning efforts a text model's chat template takes (of `minimal`, `low`, `medium`, `high`, `xhigh`, `max`), for one that refuses the rest with a 400: pi's overlay then maps each of its thinking levels to the nearest effort listed, the higher of two as near, and offers `xhigh` and `max` only when listed. `experimental = true` keeps a recipe for trying by name: `list` and the panel leave it out until it's set up (`list --experimental` shows it), `use <recipe>` says so, and `best.toml` can't recommend it. It needs the same pinned image, review and measurement as any other. `retired = true` marks a recipe no longer offered, kept so a setup of it keeps working: `list` and the panel leave it out the same way (`list --retired` shows it), and `best.toml` can't recommend it. A recipe is one or the other, not both. |
+| [runtimes/](../runtimes/) | Digest-pinned image, `gpus` (the vendors, `amd`, `intel` or `nvidia`, GPU classes such as `amd-strix-halo`, `nvidia-discrete` for discrete NVIDIA GPUs, or `["cpu"]` for CPU-only runtimes with no GPU devices, each reachable through its devices), optional `compute_caps` (e.g. `["8.6", "8.9", "12.0+"]`, gating CUDA images to the compute capabilities their kernels were built for) (a runtime using `cdi-nvidia` also needs NVIDIA driver 615 or newer, `NVIDIA_DRIVER_FLOOR`, since every CUDA image is built with CUDA 13.4), tier, port, command, standard input mappings, reserved options, nonempty `health.probe` argv and `api` (`openai`, the default, `sdcpp`, `acestep`, `sa3` or `voice`), which selects the post-start check; an `openai` runtime must map `alias`. A single-machine runtime may name a `prepare = { command, gib }`: what its image makes from the file set before the first start, and the disk that takes, mounted read-only at `/prepared` (see Lifecycle). A paired runtime adds `listen` (its bind flags), `@PORT@` in its probe and a `[pair]` table: `nodes = 2`, `master_port`, optional `prepare` and `worker` commands (without one, rank 1 runs the head's own invocation, for servers that compare the ranks' arguments), an optional served `model` under `/prepared`, an optional `state` path where each rank's folder is mounted writable for the server's caches (else read-only at `/prepared`), an optional `keep` list of paths in that folder an update carries over (see Lifecycle), and `env`, `head_env` and `worker_env` (any names but the link's `NCCL_SOCKET_IFNAME`, `NCCL_IB_HCA` and `NCCL_IB_GID_INDEX`, which the engine sets), whose values may hold `@RANK@`, `@WORLD@`, `@MASTER_ADDR@`, `@MASTER_PORT@`, `@CTX@`, `@RDMA_DEVICES@`, `@GID_INDEX@` and `@SOCKET_IFNAME@`. |
 | [reviews/](../reviews/) | Third-party image digest, publisher, reviewer, date, license URL/hash and checked properties. |
 | [measurements/](../measurements/) | Speed and memory per chip, the evidence `best.toml` recommends by, artifact identities, context, memory, load time and short, long and code-edit prompt timings; for an image model, seconds per image at a size and step count instead. |
-| [best.toml](../best.toml) | Unique classes requiring `gpu` and exactly one of `ram_class` (unified GPUs) or `vram_class` (discrete GPUs), with ordered lists of models measured on that GPU class, each holding only its kind: text recipes (`recipes`), image models (`images`), video models (`videos`) and music models (`music`). A class needs at least one; a machine too small for any text model may list only the others. A machine with no list of a kind at its own class takes it from the nearest smaller class of the same GPU that has one. |
+| [best.toml](../best.toml) | Unique classes requiring `gpu` (or `"cpu"` for CPU-universal fallbacks) and exactly one of `ram_class` (unified GPUs and CPU) or `vram_class` (discrete GPUs), with ordered lists of models measured on that GPU class. `recipes` holds text models for agents, `voice_brains` holds text models for Voice replies, and `images`, `videos`, `music` and `voice` hold their respective recipe kinds. A class needs at least one list. A machine with no list at its own class takes it from the nearest smaller class of the same GPU that has one, or from the `cpu` class when `best.toml` lists one for that use. |
 
 IDs contain lowercase alphanumeric components separated by single dots or hyphens.
+A runtime pinned to a single CPU architecture can set `arch = "x86_64"` or `arch = "aarch64"`.
 Artifact repositories are `owner/name`, revisions are 40-hex commits, and files,
 destinations and role paths must be relative without empty, `.` or `..` components.
 File globs expand against the pinned Hugging Face tree. LFS files verify by SHA256;
@@ -69,8 +80,7 @@ except in image recipes, where `ctx` may be left out.
 A variant may add `args` after the recipe's server arguments, for settings sized to its memory such as streams
 and caches; they follow the same rules and may not repeat a flag the server arguments already set.
 
-Runtime inputs map exactly one argument or environment variable per supported
-standard input (`model`, `draft`, `text_encoder`, `vae`, `ctx`, `alias`, `key`, `temperature`, `top_p`, `top_k`); the model may instead be `{ positional = true }`, placed right after
+Runtime inputs specify one mapping per supported standard input (`model`, `draft`, `text_encoder`, `vae`, `ctx`, `alias`, `key`, `temperature`, `top_p`, `top_k`). They take an argument or environment variable, with `file_arg` also available for the key on a single-node runtime. The model can be `{ positional = true }`, placed right after
 the command for servers that take it bare (`serve <dir>`). Run options support a `devices` list (`render`, `kfd`,
 `cdi-nvidia`), scalar `group_add = "keep-groups"`, scalar `memlock = "unlimited"`,
 numeric `shm_size_gib` greater than zero and at most 16, scalar `tmpfs = "/tmp"` for a writable
@@ -81,18 +91,27 @@ rejected. `validate <catalog-dir>` checks the records and referenced evidence;
 
 ## Lifecycle
 
-`use best <kind>` (`text`, `image`, `video` or `music`) matches the GPU class and memory class (`ram_class` for unified GPUs, `vram_class` for discrete GPUs; or, for a kind that class doesn't list, the nearest smaller memory class that does), tries the
-class's recipes of that kind (`recipes` for text, else `images`, `videos` or `music` in `best.toml`)
+`use best <kind>` (`text`, `image`, `video`, `music`, `voice` or `voice-brain`) matches the GPU class and memory class (`ram_class` for unified GPUs, `vram_class` for discrete GPUs; or, for a kind that class doesn't list, the nearest smaller memory class that does, falling back to `gpu = "cpu"` when listed), tries the
+class's list in `best.toml`
 in order; `use best` alone lists each kind's pick for this machine and sets nothing up. It checks that the runtime runs on the GPU and that the recipe fits, and
 chooses the largest fitting context, and at the same context the variant with the larger memory peak that fits.
-Fit goes by a card's size, so on a discrete GPU that something else shares, such as the desktop it drives, `use` then checks what the card can give: its free VRAM and what running local models hold. Where the chosen variant needs more, it sets up the next one at the same context that fits that room, and the manifest keeps it (`variant_for_room`) so the larger variant isn't offered as an update.
+An empty list ends inheritance from smaller memory classes for that kind.
+Fit goes by a card's size, so `use` also checks how much VRAM a shared discrete GPU can give it, counting free VRAM and what running local models hold. It uses the largest context that fits that room. With `--ctx`, it only considers variants at the requested context. The manifest keeps the selected context and records smaller variants at the same context with `variant_for_room` so the update action respects the original setup.
 A GPU class is its family, except that the N1x (`nvidia-n1x`) shares the GB10's (`nvidia-gb10`): the same
 chip, so what either can run depends only on memory. Discrete NVIDIA GPUs are detected through `nvidia-smi` on non-unified platforms and report free VRAM from the driver; an AMD GPU with 4 GiB or more of VRAM is a discrete card, judged by its VRAM alone (what spills into GTT runs from system RAM, too slow to count), with free VRAM from sysfs and the VRAM a model holds from its processes' fdinfo. An Intel Arc card on xe (any xe device but integrated graphics at 00:02.0) is one too: xe gives its VRAM size and use only through its memory-region query (`DRM_XE_DEVICE_QUERY_MEM_REGIONS`), which needs no privilege, and a model's share from `drm-resident-vram0` in fdinfo. A variant whose `peak_ram_gib` is below its `peak_gpu_gib` is sized for a discrete card's own VRAM: unified GPUs, whose GPU memory is RAM, never pick it, and a discrete GPU prefers it at the same context; unified AMD iGPUs with fewer than 8 Compute Units (such as 2-CU display iGPUs like the Radeon 610M) are excluded. When a machine has multiple GPUs, pairs outrank single nodes and discrete GPUs outrank integrated ones regardless of GTT size. Measurements keep the family they ran on. `use <recipe>` supports `--ctx`, `--gpu`,
 `--seed`. Two questions decide which recipes a machine is offered (`list`'s `available`): whether
 the runtime's image works on the GPU (its `gpus`) and whether a variant fits the GPU's memory and
 RAM. A measurement on the machine's class is not needed; it gives the panel speeds to show, and
 `best.toml`, kept by hand and only for measured classes, decides what is recommended. Admission
-also checks current free RAM and GPU memory and reserves 8 GiB for the desktop.
+also checks current free RAM and GPU memory. Static fit reserves 8 GiB for the desktop.
+Variants sized for N1x laptops can set `n1x_desktop_reserve_gib` for the Linux-visible RAM left after firmware reservations. Regular recipes need an N1x measurement and must reserve at least 6 GiB when they set this field. Experimental recipes can set a smaller positive reserve.
+
+In Tiny (Hyprland alone), the reserve is 6 GiB for every recipe, and an AMD or Intel GPU's memory limit can rise to match. A model that fits only there is refused on the full desktop, both to set up and to start, with a pointer to Tiny. A paired machine keeps the reserve of the mode it runs itself.
+
+The 32 GB RTX Spark class recommends Qwen4 35B-A3B IQ3_XXS first for text and Voice replies, with Inkling 2 Mini IQ3_S at 64K as the alternative. The measured 128K Qwen4 preset leaves 6.39 GiB outside the model on the capped N1x. The Voice first-clause timing in `best.toml` was measured at 32K for Qwen4.
+
+Qwen4 35B-A3B IQ3_S at 64K leaves about 3 GiB for the desktop on a 32 GB RTX Spark N1x. To try this preset, run `omarchy models use qwen4-35b-a3b-iq3s-llamacpp-cuda-arm64`.
+
 An Intel GPU is integrated graphics on the `xe` kernel driver (Lunar Lake and newer), named by
 `INTEL_FAMILIES` or else `intel-xe-<device id>`, addressing
 three quarters of RAM up to the kernel's `ttm.pages_limit`; `use` raises that limit as it does for a unified AMD GPU, so a model fits by the three quarters. Memory a GPU driver freed and still
@@ -101,9 +120,18 @@ Clean page cache counts as free too (`MemAvailable`). A start that needs more th
 Use, start and removal are serialized. Several models can run at once on distinct,
 stable loopback ports, beginning at 11435.
 
+`use best voice-brain` reuses an existing setup or installs the first hardware-compatible recommendation. Voice can try the ordered recommendations individually with `use --for-voice <recipe>`. This path checks current headroom before downloading, chooses the largest setup that fits the memory available and preserves the agents' default. Running models keep their memory.
+
 Downloads share verified blobs. Each setup materializes an immutable
 `models/<recipe>/<fileset>` directory, always mounted read-only at `/models`.
 A new file set leaves the previous unit's files intact until activation succeeds.
+
+A runtime with a `prepare` table runs that command once per file set, image and command, after the download:
+in a container without network, GPU or capabilities, on a read-only root, with the file set read-only at `/models` and
+`models/<recipe>/<fileset>.<generation>.rank0` writable at `/prepared`. The setup checks the disk for `gib` first. The
+server then reads that folder read-only at `/prepared`. An update to the image or command prepares a new folder, and
+the old one goes once the new setup has started; `remove` deletes both. `prepare` must be safe to run again: a setup
+that was cancelled or is repeated runs it on the same folder.
 Only then is the current manifest replaced and obsolete file sets pruned.
 
 A first setup is listed before it has a manifest: its installing record
@@ -125,6 +153,12 @@ flag for a retry. Autostart cannot be enabled before that first checked start.
 `start` defaults to the last started text model; `stop [recipe]` defaults to all running
 models. Image models are set up, started and stopped like any other, but never become `last`,
 the agents' default or an overlay, pi provider or tailnet share.
+
+Each model unit sets `TimeoutStopSec=30s`. Without it the unit takes the user manager's default,
+which Omarchy lowers to 2s: less than a server needs to release its memory, so a stop would time
+out and be recorded as a failure. The stop is `podman rm`, which waits Podman's own stop timeout, 10s
+by default, between SIGTERM and SIGKILL, and 30s holds that and the container's removal. `refresh`
+and `start` add the timeout to units an older engine wrote, and leave alone one a unit already sets.
 
 A model that failed to start, or stopped on its own, keeps its reason as its `error` until its
 next start. `dismiss <recipe>` forgets it sooner, and resets the failed unit: the panel runs it
@@ -153,6 +187,8 @@ cleared even when interrupted. Load/stop observations and seconds per GiB remove
 predict subsequent progress bars. Image pulls report aggregate progress on one
 line per update.
 
+`remove --switch-voice-language <from> <to>` removes installed local Voice recipes for the old language. It keeps recipes that also support the new language and keeps English available when there is no installed replacement. It refuses to remove running, held or shared models. Only blobs from the removed manifests can be reclaimed. Remaining setups and the new language's recommended recipe keep their weights and runtime image, including when the new recipe has yet to be set up. The command reports the weight bytes reclaimed per recipe.
+
 ## Paired machines
 
 A DGX Spark cabled to another through their ConnectX-7 ports is a pair once
@@ -176,17 +212,27 @@ lets in, on each rail port the ranks use, only the other end's address (the rank
 rendezvous and NCCL sockets), ahead of Omarchy's SSH rate limit. `use` of a paired recipe:
 
 1. materializes the file set here, as for any recipe;
-2. runs the runtime's `prepare` command for rank 0 in a container without network,
-   the file set read-only at `/models`, writing `models/<recipe>/<fileset>.rank0`;
+2. starts the runtime's `prepare` command for rank 0 in a container without network,
+   the file set read-only at `/models`, writing `models/<recipe>/<fileset>.<generation>.rank0`,
+   and goes on with the peer meanwhile;
 3. copies the image to the peer (`podman save | podman load`, by image ID) unless it
-   has it, and the file set with rsync over the cable;
-4. runs `prepare` for rank 1 there into `<fileset>.rank1`, and drops older file sets.
+   has it, and the file set with rsync over the cable, the large files in eight streams;
+4. runs `prepare` for rank 1 there into `<fileset>.<generation>.rank1`, waits for rank 0's,
+   and drops older file sets once the new setup has started.
+
+Before that, an update that keeps its file set gives both new rank folders what the setup before it had at the runtime's
+`pair.keep` paths, as hard links, which take no disk. So each path must be safe to reuse:
+the image's `prepare` checks what it finds, or the server finds it by its content, and both replace files rather than
+write into them, since the setup before still reads the same ones until the new one has started.
 
 The head unit runs rank 0. Its `ExecStartPre` (`link-worker start`) reads the link as
 it is now (each side's netdev, address, RoCE devices and the RoCE v2 GID index of its
 IPv4 address), checks the peer's free memory, writes the unit's environment file and
 starts rank 1 on the peer as `omarchy-agent-local-model-<recipe>-rank1`; its
-`ExecStopPost` stops it. Start, stop and the panel treat the pair as one model.
+`ExecStopPost` stops it. A runtime whose ranks prove a
+key to each other names the variable that holds its path in `[pair] secret`: every start
+puts a new key in both machines' Podman secret stores, mounted at that path in each rank.
+Start, stop and the panel treat the pair as one model.
 Admission checks free memory on both machines. `remove` also removes the peer's
 container, files and, when no other paired recipe uses it, its image; while the peer
 can't be reached it fails before deleting anything, so it can run again, unless
@@ -212,8 +258,8 @@ Paths are relative to the user's home. JSON caches are atomically replaced.
 | `.config/omarchy/agent-local/key`, `overlays/` | Private API key and per-recipe client overlays. |
 | `.pi/agent/extensions/omarchy-local.ts` | Pi's standing providers for every model set up or paired, where pi is installed. |
 
-`status.json` is `{models: {<recipe>: <model>}, last, ram_total_gib, best,
-link}`. `last` and `best` may be null, and name text models only. `link` is what the
+`status.json` is `{models: {<recipe>: <model>}, last, ram_total_gib, best, voice_brains,
+link}`. `last` and `best` may be null, and name text models only. `voice_brains` is an ordered array of hardware-compatible text recipe IDs, including recipes that still need to be installed or lack free memory to load. `link` is what the
 ConnectX-7 cable shows: `{state: "none"}`, `{state: "linked", host}`, or, for another
 Spark answering on the cable's IPv6 link-local all-nodes address before `link setup`,
 `{state: "available", address, host}` (`host` from mDNS, may be null). `refresh` and
@@ -306,15 +352,15 @@ leaves the picker whole.
 
 ## Tailnet sharing
 
-`share <recipe>` lets the other machines of the user's tailnet use a model, text or image, and `share <recipe> --off` stops. The container, its loopback port and its key check are unchanged: `tailscale serve` proxies `https://<host>.<tailnet>.ts.net/local-ai/<recipe>`, reachable only on the tailnet, to the share proxy at `127.0.0.1:11430/<recipe>`, which forwards each request untouched to the model's loopback port and streams the answer back, and the model still refuses a request without the key. Beside the models, a `text:` route at `/local-ai/models.json` lists the shared models with their state, `kind` (`text` or `image`), `edit` (whether an image model edits by instruction), context, reply cap, inputs, memory and measured speeds. It never contains the key. Every status write republishes the listing when it changed, so remote machines see starts and stops as they happen. Changing Serve needs the user to be Tailscale's operator (`sudo tailscale set --operator=$USER`); a refusal is recorded as `share_error` in `status.json` with that fix. Removing a model unshares it.
+`share <recipe>` lets the other machines of the user's tailnet use a model, text or image, and `share <recipe> --off` stops. The container, its loopback port and its key check are unchanged: `tailscale serve` proxies `https://<host>.<tailnet>.ts.net/local-ai/<recipe>`, reachable only on the tailnet, to the share proxy at `127.0.0.1:11430/<recipe>`, which forwards each request untouched to the model's loopback port and streams the answer back, and the model still refuses a request without the key. Beside the models, a `text:` route at `/local-ai/models.json` lists the shared models with their state, `kind` (`text` or `image`), `edit` (whether an image model edits by instruction), context, reply cap, inputs, the reasoning efforts its chat template takes (`reasoning_efforts`, when its recipe lists them), memory and measured speeds. It never contains the key. Every status write republishes the listing when it changed, so remote machines see starts and stops as they happen. Changing Serve needs the user to be Tailscale's operator (`sudo tailscale set --operator=$USER`); a refusal is recorded as `share_error` in `status.json` with that fix. Removing a model unshares it.
 
 The share proxy (`share-proxy`, run as the `omarchy-agent-local-share.service` user unit while anything is shared, and stopped once nothing is) counts who uses each shared model. A request the model accepted counts the machine that sent it, by the tailnet address `tailscale serve` puts in `X-Forwarded-For`, for five minutes after its last one; a refused request counts nothing. `.local/state/omarchy/agent-local/clients.json` is `{models: {<recipe>: <machines>}}`, rewritten only when a count changes, as a machine starts or lapses, and removed when the proxy stops. The local models panel watches it to say how many machines use a shared model.
 
 `pair <host>` runs `omarchy-local-ai share --export` on the host over SSH, which prints its tailnet name and key, and stores them in `.config/omarchy/agent-local/remotes/<host>.{json,key}` (mode 0600). SSH is the only way a key leaves its machine. `forget <host>` deletes both and drops the host's models.
 
-`pair https://<name>` pairs with a gateway instead: a server that isn't an Omarchy machine (an OpenAI-compatible proxy in front of other backends, say) but publishes models the same way, at its own https name and behind keys it issues itself, or none. It serves the listing at `https://<name>/local-ai/models.json`, with schema 1 and, for each model, a `recipe` matching the recipe ID rule (lowercase letters and digits joined by single `.` or `-`), a `unit` of `active` or `activating` for the ones on offer, and the other fields of an Omarchy machine's listing (`ctx`, `max_tokens`, `input`, `kind`) where it knows them; and each model's OpenAI-compatible API at `https://<name>/local-ai/<recipe>/v1`, the recipe ID being the model name it takes. The name is a DNS name alone, with no path, port, credentials or IP address. Its first label is the host its models go by, so it can't be this machine's, a tailnet machine's, an SSH pairing's or another gateway's: to pair a gateway whose first label is taken, forget the other first. The key is any bearer token the gateway issued (RFC 6750's syntax, so a JWT too: 16 to 4096 letters, digits or `-._~+/`, then any `=`). It's read from the terminal without echo, or from the first line of standard input without one, never from the command line, and it's checked by fetching the listing with it before anything is stored; a refused key stores nothing. No key (Enter, or an empty line) pairs a gateway that needs none: the record carries `keyless: true`, its listing is asked for without `Authorization`, and agents are given `none` as its key, since OpenAI clients want one. The record in `remotes/<host>.json` has no `ssh` and carries `gateway: true`. `pair <host>` on a paired gateway asks for its key again; `pair <host> <recipe>`, as for a machine, connects one more of its models without a key. A gateway's listing is asked for with its key, as `Authorization: Bearer`, so it can list just what that key may use; the key is never sent on to a redirect, and never written to `network.json` or the overlays, which name the key file. An Omarchy machine's listing is asked for without a key, and SSH remains the only way an Omarchy machine's key leaves it.
+`pair https://<name>` pairs with a gateway instead: a server that isn't an Omarchy machine (an OpenAI-compatible proxy in front of other backends, say) but publishes models the same way, at its own https name and behind keys it issues itself, or none. It serves the listing at `https://<name>/local-ai/models.json`, with schema 1 and, for each model, a `recipe` matching the recipe ID rule (lowercase letters and digits joined by single `.` or `-`), a `unit` of `active` or `activating` for the ones on offer, and the other fields of an Omarchy machine's listing (`ctx`, `max_tokens`, `input`, `kind`, `reasoning_efforts`) where it knows them; and each model's OpenAI-compatible API at `https://<name>/local-ai/<recipe>/v1`, the recipe ID being the model name it takes. The name is a DNS name alone, with no path, port, credentials or IP address. Its first label is the host its models go by, so it can't be this machine's, a tailnet machine's, an SSH pairing's or another gateway's: to pair a gateway whose first label is taken, forget the other first. The key is any bearer token the gateway issued (RFC 6750's syntax, so a JWT too: 16 to 4096 letters, digits or `-._~+/`, then any `=`). It's read from the terminal without echo, or from the first line of standard input without one, never from the command line, and it's checked by fetching the listing with it before anything is stored; a refused key stores nothing. No key (Enter, or an empty line) pairs a gateway that needs none: the record carries `keyless: true`, its listing is asked for without `Authorization`, and agents are given `none` as its key, since OpenAI clients want one. The record in `remotes/<host>.json` has no `ssh` and carries `gateway: true`. `pair <host>` on a paired gateway asks for its key again; `pair <host> <recipe>`, as for a machine, connects one more of its models without a key. A gateway's listing is asked for with its key, as `Authorization: Bearer`, so it can list just what that key may use; the key is never sent on to a redirect, and never written to `network.json` or the overlays, which name the key file. An Omarchy machine's listing is asked for without a key, and SSH remains the only way an Omarchy machine's key leaves it.
 
-`network` asks the local tailscaled for its online Linux peers, plus every paired gateway at its own address whether or not tailscaled runs, fetches each one's `models.json` in parallel (4s timeout) and writes `network.json`: `{schema, updated_ms, tailnet, self, hosts, models}`. Models are keyed `host/recipe` and carry the local model fields plus `host`, `dns`, `paired`, `endpoint`, `ram_total_gib`, `last_seen_ms` and `offline`. A host that drops off keeps its models, with `offline` set to `offline` (Tailscale says so) or `unreachable` (online but not answering) and `last_seen_ms` from its last answer. Paired hosts are kept until forgotten; unpaired ones for a week. An online host serving no listing shares nothing and its models go; a gateway refusing the connection or answering 404 is down instead, `unreachable`, and keeps its models' lines. Disconnecting the last model of a gateway paired one model at a time unpairs it and drops its lines too. Listings are untrusted input: only known states, kinds, recipe IDs and inputs survive, and text loses control characters. A row without a `kind`, from a host older than image sharing, is a text model. A paired host's image model is for Fantasi, which reaches it at its endpoint with that host's key; pi's providers and the launch overlays leave it out, as they do a local image model.
+`network` asks the local tailscaled for its online Linux peers, plus every paired gateway at its own address whether or not tailscaled runs, fetches each one's `models.json` in parallel (4s timeout) and writes `network.json`: `{schema, updated_ms, tailnet, self, hosts, models}`. Models are keyed `host/recipe` and carry the local model fields plus `host`, `dns`, `paired`, `endpoint`, `ram_total_gib`, `last_seen_ms` and `offline`. A host that drops off keeps its models, with `offline` set to `offline` (Tailscale says so) or `unreachable` (online but not answering) and `last_seen_ms` from its last answer. Paired hosts are kept until forgotten; unpaired ones for a week. An online host serving no listing shares nothing and its models go; a gateway refusing the connection or answering 404 is down instead, `unreachable`, and keeps its models' lines. Disconnecting the last model of a gateway paired one model at a time unpairs it and drops its lines too. Listings are untrusted input: only known states, kinds, recipe IDs, inputs and reasoning efforts survive, and text loses control characters. A row without a `kind`, from a host older than image sharing, is a text model. A paired host's image model is for Fantasi, which reaches it at its endpoint with that host's key; pi's providers and the launch overlays leave it out, as they do a local image model.
 
 `overlay pi|opencode <host>/<recipe>` writes the same overlays for a paired host's running model, with provider `omarchy-local-<host>`, the host's endpoint (its tailnet name's, or a gateway's own) and the stored key file, so `omarchy agent --local-model <host>/<recipe>` launches against it.
 
@@ -326,3 +372,5 @@ for the long prompt. For an image model it times a warmup and three 1024×1024 i
 `/v1/images/generations` at the recipe's default steps, keeping the median, and the GPU memory
 at its peak. Measurements remain catalog evidence; the benchmark tool
 and prompt corpus do not need to be installed.
+
+Voice uses `--voice-fleurs` with a local parquet test split for end-of-utterance latency and recognition error. The benchmark uses CER for Japanese, Korean, Mandarin and Thai, and WER for the other locales. For a recipe that speaks, use `--voice-replies` and the pinned language classifier with `--voice-language-id-cache`. With both inputs, the benchmark also transcribes the complete rendered replies to measure round-trip error. Localized recommendations require the pinned recognition record, and spoken recipes also require complete-reply language ID and round-trip results. The original English and Danish spoken records use their earlier evidence. Use `listening_note` to record when the maintainer heard a default or that it is awaiting a listen. Round-trip error measures intelligibility through that recognizer.
