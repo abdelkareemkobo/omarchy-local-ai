@@ -132,7 +132,7 @@ in a container without network, GPU or capabilities, on a read-only root, with t
 server then reads that folder read-only at `/prepared`. An update to the image or command prepares a new folder, and
 the old one goes once the new setup has started; `remove` deletes both. `prepare` must be safe to run again: a setup
 that was cancelled or is repeated runs it on the same folder.
-Only then is the current manifest replaced and obsolete file sets pruned.
+Only then is the current manifest replaced, and obsolete file sets and the replaced runtime image pruned.
 
 A first setup is listed before it has a manifest: its installing record
 (`installing/<recipe>.json`) shows in `status.json` as a model whose unit is

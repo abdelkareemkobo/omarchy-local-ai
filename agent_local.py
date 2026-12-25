@@ -2815,6 +2815,20 @@ def prune_filesets(rid, keep):
       pass
 
 
+def prune_image(previous):
+  """After a setup commits, drop the image it replaced, here and on the peer, unless another
+  recipe is set up with it. Podman keeps one that a container still uses."""
+  models = [load_model(rid) or {} for rid in known_models()]
+  if previous.get("image") not in {model.get("image") for model in models}:
+    subprocess.run(["podman", "rmi", previous["image"]], capture_output=True)
+  setup = previous.get("pair")
+  if setup and setup["image_id"] not in {(model.get("pair") or {}).get("image_id") for model in models}:
+    try:
+      pair_ssh(setup["peer"], f"podman rmi {shlex.quote(setup['image_id'])}", check=False, timeout=600)
+    except LocalError:
+      pass
+
+
 def materialize(rid, files, roles, seed_dir=None, progress=None, cancel=None, after=0):
   """Fetch a run's files and link them into their own file-set directory. after is the bytes the
   setup writes once they're here, which must fit too before anything is downloaded.
@@ -5454,9 +5468,12 @@ def _use_setup(rid, variant, args, catalog, profile, gpu, fresh, measured_load=N
       say(f"Manifest: {path}")
       return 0
   activate(manifest, recipe, runtime, gpu, key, catalog, profile, replace_running=not for_voice)
+  previous = load_model(rid)
   path = save_model(manifest, keep_default=for_voice)
   clear_installing(rid)
   prune_filesets(rid, fileset)
+  if previous:
+    prune_image(previous)
   refresh_list_cache(catalog, profile)
   write_status(catalog, profile)
   say("")

@@ -1890,6 +1890,15 @@ for name in ("c" * 16, "c" * 16 + ".rank0", "d" * 16, "d" * 16 + ".rank0"):
   (base / name).mkdir(parents=True)
 a.prune_filesets("keep", "c" * 16)
 check("pruning keeps a file set's rank inputs and drops the others'", sorted(p.name for p in base.iterdir()) == ["c" * 16, "c" * 16 + ".rank0"])
+old_setup = {"image": "old", "pair": {"peer": "10.99.0.2", "image_id": "old-id"}}
+for others, dropped in (({}, True), ({"other": old_setup}, False)):
+  setups = {"keep": {"image": "new", "pair": {"image_id": "new-id"}}, **others}
+  with patch.object(a, "known_models", return_value=list(setups)), patch.object(a, "load_model", side_effect=setups.get), \
+       patch.object(a, "pair_ssh") as peer, patch.object(a.subprocess, "run") as ran:
+    a.prune_image(old_setup)
+  check("an update drops the image it replaced on both machines" if dropped else "an update keeps an image another model uses",
+        [c.args[0] for c in ran.call_args_list] == ([["podman", "rmi", "old"]] if dropped else [])
+        and [c.args[1] for c in peer.call_args_list] == (["podman rmi old-id"] if dropped else []))
 with patch.object(a, "platform_name", return_value="aarch64-gb10"), patch.object(a, "amd_gpus", side_effect=lambda: []), patch.object(a, "intel_gpus", return_value=[]), \
      patch.object(a, "_nvidia_smi", return_value=[]):
   check("no pair without a record of one", "pair" not in a.machine_profile())
