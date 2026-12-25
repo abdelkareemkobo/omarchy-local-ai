@@ -1142,7 +1142,7 @@ with patch.object(a, "meminfo", return_value={"MemTotal": 30 * 2**30, "MemAvaila
 with patch.object(a, "meminfo", return_value={"MemTotal": 30 * 2**30, "MemAvailable": 6 * 2**30, "MemFree": 2 * 2**30}), \
      patch.object(a.time, "sleep"), patch.object(a, "top_memory_users", return_value="browser (16 GiB)"):
   check("start_fit rejects a model whose host RAM exceeds free host RAM even when UMA VRAM is free",
-        a.start_fit({"variant": big_unified_v}, uma96_profile) == (False, "Not enough memory"))
+        a.start_fit({"variant": big_unified_v}, uma96_profile) == (False, "Needs 8 GiB host RAM (only 6.0 GiB free)"))
   raises("check_headroom reports host RAM shortage outside UMA VRAM",
          lambda: a.check_headroom(big_unified_v, uma96_raised), "host RAM outside UMA VRAM")
   with patch.object(a, "known_models", return_value=["other"]), \

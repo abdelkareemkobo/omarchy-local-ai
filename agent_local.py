@@ -5481,14 +5481,15 @@ def start_fit(manifest, profile):
   except LocalError as error:
     return False, error.short
   available, gpu_free = free_memory(gpu)
-  if _has_headroom(variant, available, gpu_free, _uma_vram_free_gib(gpu)):
+  uma_free = _uma_vram_free_gib(gpu)
+  if _has_headroom(variant, available, gpu_free, uma_free):
     return True, ""
   need = start_needs_gib(variant)
   if available < need:
     return False, f"Needs {need:g} GiB memory (only {available:.1f} GiB free)"
   if gpu_free < variant["peak_gpu_gib"]:
     return False, f"Needs {variant['peak_gpu_gib']:g} GiB GPU memory (only {gpu_free:.1f} GiB free)"
-  return False, "Not enough memory"
+  return False, f"Needs {_host_ram_need_gib(variant, uma_free):g} GiB host RAM (only {available - uma_free:.1f} GiB free)"
 
 
 def clip_seconds(video, peak_gpu_gib, room_gib):
