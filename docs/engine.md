@@ -34,12 +34,15 @@ substitution inside the container; installation warns that local process listing
 can expose it. Post-start checks require the server to reject an unauthenticated
 request, accept the key and serve the recipe: for an OpenAI runtime (`api = "openai"`, the
 default) `/v1/models` advertises the recipe ID; for stable-diffusion.cpp's sd-server
-(`api = "sdcpp"`), which lists no recipe ID, `/sdcpp/v1/models/status` reports `state: "ready"`;
+(`api = "sdcpp"`), which lists no recipe ID, `/sdcpp/v1/models/status` reports `state: "ready"` or `state: "configured"` with `origin: "command_line"` on builds that load the startup model on demand;
 for acestep.cpp's ace-server (`api = "acestep"`), which loads a model only when asked for a
 song, `/props` lists every model a song takes; for Stable Audio 3's sa3-server (`api = "sa3"`),
 `/props` likewise lists its DiT, decoder, text encoder and tokenizer; for voice servers
 (`api = "voice"`), `/props` lists all four required model parts: speech-to-text (`stt`),
 text-to-speech (`tts`), voice activity detection (`vad`) and turn detection (`turn`).
+A recognition-only Voice runtime (`api = "voice-recognition"`) needs STT, VAD and turn detection. Its `/props` response lists an empty `tts_languages` array and no TTS model. A localized recommendation needs a recognition measurement for its exact image and GPU.
+
+When sending a language hint directly to the runtime, use the code advertised by `stt_languages` in `/props`. The catalog's Filipino locale is `fil`, and the published Whisper runtimes advertise `tl`. The Omarchy Voice client maps the locale to the advertised spelling.
 A failed activation stops
 the new unit and restores that recipe's previous unit and running state.
 
@@ -59,7 +62,7 @@ The real records are the examples and source of values:
 | --- | --- |
 | [catalog.toml](../catalog.toml) | The catalog schema, 1. |
 | [recipes/](../recipes/) | Name, runtime, pinned artifacts, measured hardware, context variants, sampling and optional server arguments. `kind` is `text` (the default: chat models for the agents), `image` (image generation, whose variants may omit `ctx`), `video` (clips), `music` (songs; `vocals = false` marks an instrumental-only model), or `voice` (speech-to-text, text-to-speech, VAD and turn detection), which run like image models. Vendor names the panel logo; architecture is `dense` or `moe`; `input` is `["text"]` (the default) or `["text", "image"]`, which the agent overlays declare so agents can send screenshots. `reasoning_efforts` lists the reasoning efforts a text model's chat template takes (of `minimal`, `low`, `medium`, `high`, `xhigh`, `max`), for one that refuses the rest with a 400: pi's overlay then maps each of its thinking levels to the nearest effort listed, the higher of two as near, and offers `xhigh` and `max` only when listed. `experimental = true` keeps a recipe for trying by name: `list` and the panel leave it out until it's set up (`list --experimental` shows it), `use <recipe>` says so, and `best.toml` can't recommend it. It needs the same pinned image, review and measurement as any other. `retired = true` marks a recipe no longer offered, kept so a setup of it keeps working: `list` and the panel leave it out the same way (`list --retired` shows it), and `best.toml` can't recommend it. A recipe is one or the other, not both. |
-| [runtimes/](../runtimes/) | Digest-pinned image, `gpus` (the vendors, `amd`, `intel` or `nvidia`, GPU classes such as `amd-strix-halo`, `nvidia-discrete` for discrete NVIDIA GPUs, or `["cpu"]` for CPU-only runtimes with no GPU devices, each reachable through its devices), optional `compute_caps` (e.g. `["8.6", "8.9", "12.0+"]`, gating CUDA images to the compute capabilities their kernels were built for), tier, port, command, standard input mappings, reserved options, nonempty `health.probe` argv and `api` (`openai`, the default, `sdcpp`, `acestep`, `sa3` or `voice`), which selects the post-start check; an `openai` runtime must map `alias`. A paired runtime adds `listen` (its bind flags), `@PORT@` in its probe and a `[pair]` table: `nodes = 2`, `master_port`, optional `prepare` and `worker` commands (without one, rank 1 runs the head's own invocation, for servers that compare the ranks' arguments), an optional served `model` under `/prepared`, an optional `state` path where each rank's folder is mounted writable for the server's caches (else read-only at `/prepared`), and `env`, `head_env` and `worker_env` (any names but the link's `NCCL_SOCKET_IFNAME`, `NCCL_IB_HCA` and `NCCL_IB_GID_INDEX`, which the engine sets), whose values may hold `@RANK@`, `@WORLD@`, `@MASTER_ADDR@`, `@MASTER_PORT@`, `@CTX@`, `@RDMA_DEVICES@`, `@GID_INDEX@` and `@SOCKET_IFNAME@`. |
+| [runtimes/](../runtimes/) | Digest-pinned image, `gpus` (the vendors, `amd`, `intel` or `nvidia`, GPU classes such as `amd-strix-halo`, `nvidia-discrete` for discrete NVIDIA GPUs, or `["cpu"]` for CPU-only runtimes with no GPU devices, each reachable through its devices), optional `compute_caps` (e.g. `["8.6", "8.9", "12.0+"]`, gating CUDA images to the compute capabilities their kernels were built for) (a runtime using `cdi-nvidia` also needs NVIDIA driver 615 or newer, `NVIDIA_DRIVER_FLOOR`, since every CUDA image is built with CUDA 13.4), tier, port, command, standard input mappings, reserved options, nonempty `health.probe` argv and `api` (`openai`, the default, `sdcpp`, `acestep`, `sa3` or `voice`), which selects the post-start check; an `openai` runtime must map `alias`. A single-machine runtime may name a `prepare = { command, gib }`: what its image makes from the file set before the first start, and the disk that takes, mounted read-only at `/prepared` (see Lifecycle). A paired runtime adds `listen` (its bind flags), `@PORT@` in its probe and a `[pair]` table: `nodes = 2`, `master_port`, optional `prepare` and `worker` commands (without one, rank 1 runs the head's own invocation, for servers that compare the ranks' arguments), an optional served `model` under `/prepared`, an optional `state` path where each rank's folder is mounted writable for the server's caches (else read-only at `/prepared`), an optional `keep` list of paths in that folder an update carries over (see Lifecycle), and `env`, `head_env` and `worker_env` (any names but the link's `NCCL_SOCKET_IFNAME`, `NCCL_IB_HCA` and `NCCL_IB_GID_INDEX`, which the engine sets), whose values may hold `@RANK@`, `@WORLD@`, `@MASTER_ADDR@`, `@MASTER_PORT@`, `@CTX@`, `@RDMA_DEVICES@`, `@GID_INDEX@` and `@SOCKET_IFNAME@`. |
 | [reviews/](../reviews/) | Third-party image digest, publisher, reviewer, date, license URL/hash and checked properties. |
 | [measurements/](../measurements/) | Speed and memory per chip, the evidence `best.toml` recommends by, artifact identities, context, memory, load time and short, long and code-edit prompt timings; for an image model, seconds per image at a size and step count instead. |
 | [best.toml](../best.toml) | Unique classes requiring `gpu` (or `"cpu"` for CPU-universal fallbacks) and exactly one of `ram_class` (unified GPUs and CPU) or `vram_class` (discrete GPUs), with ordered lists of models measured on that GPU class. `recipes` holds text models for agents, `voice_brains` holds text models for Voice replies, and `images`, `videos`, `music` and `voice` hold their respective recipe kinds. A class needs at least one list. A machine with no list at its own class takes it from the nearest smaller class of the same GPU that has one, or from the `cpu` class when `best.toml` lists one for that use. |
@@ -93,7 +96,7 @@ class's list in `best.toml`
 in order; `use best` alone lists each kind's pick for this machine and sets nothing up. It checks that the runtime runs on the GPU and that the recipe fits, and
 chooses the largest fitting context, and at the same context the variant with the larger memory peak that fits.
 An empty list ends inheritance from smaller memory classes for that kind.
-Fit goes by a card's size, so on a discrete GPU that something else shares, such as the desktop it drives, `use` then checks what the card can give: its free VRAM and what running local models hold. Where the chosen variant needs more, it sets up the next one at the same context that fits that room, and the manifest keeps it (`variant_for_room`) so the larger variant isn't offered as an update.
+Fit goes by a card's size, so `use` also checks how much VRAM a shared discrete GPU can give it, counting free VRAM and what running local models hold. It uses the largest context that fits that room. With `--ctx`, it only considers variants at the requested context. The manifest keeps the selected context and records smaller variants at the same context with `variant_for_room` so the update action respects the original setup.
 A GPU class is its family, except that the N1x (`nvidia-n1x`) shares the GB10's (`nvidia-gb10`): the same
 chip, so what either can run depends only on memory. Discrete NVIDIA GPUs are detected through `nvidia-smi` on non-unified platforms and report free VRAM from the driver; an AMD GPU with 4 GiB or more of VRAM is a discrete card, judged by its VRAM alone (what spills into GTT runs from system RAM, too slow to count), with free VRAM from sysfs and the VRAM a model holds from its processes' fdinfo. An Intel Arc card on xe (any xe device but integrated graphics at 00:02.0) is one too: xe gives its VRAM size and use only through its memory-region query (`DRM_XE_DEVICE_QUERY_MEM_REGIONS`), which needs no privilege, and a model's share from `drm-resident-vram0` in fdinfo. A variant whose `peak_ram_gib` is below its `peak_gpu_gib` is sized for a discrete card's own VRAM: unified GPUs, whose GPU memory is RAM, never pick it, and a discrete GPU prefers it at the same context; unified AMD iGPUs with fewer than 8 Compute Units (such as 2-CU display iGPUs like the Radeon 610M) are excluded. When a machine has multiple GPUs, pairs outrank single nodes and discrete GPUs outrank integrated ones regardless of GTT size. Measurements keep the family they ran on. `use <recipe>` supports `--ctx`, `--gpu`,
 `--seed`. Two questions decide which recipes a machine is offered (`list`'s `available`): whether
@@ -101,7 +104,11 @@ the runtime's image works on the GPU (its `gpus`) and whether a variant fits the
 RAM. A measurement on the machine's class is not needed; it gives the panel speeds to show, and
 `best.toml`, kept by hand and only for measured classes, decides what is recommended. Admission
 also checks current free RAM and GPU memory. Static fit reserves 8 GiB for the desktop.
-Experimental variants sized for N1x laptops can set `n1x_desktop_reserve_gib` for the Linux-visible RAM left after firmware reservations.
+Variants sized for N1x laptops can set `n1x_desktop_reserve_gib` for the Linux-visible RAM left after firmware reservations. Regular recipes need an N1x measurement and must reserve at least 6 GiB when they set this field. Experimental recipes can set a smaller positive reserve.
+
+In Tiny (Hyprland alone), the reserve is 6 GiB for every recipe, and an AMD or Intel GPU's memory limit can rise to match. A model that fits only there is refused on the full desktop, both to set up and to start, with a pointer to Tiny. A paired machine keeps the reserve of the mode it runs itself.
+
+The 32 GB RTX Spark class recommends Qwen4 35B-A3B IQ3_XXS first for text and Voice replies, with Inkling 2 Mini IQ3_S at 64K as the alternative. The measured 128K Qwen4 preset leaves 6.39 GiB outside the model on the capped N1x. The Voice first-clause timing in `best.toml` was measured at 32K for Qwen4.
 
 Qwen4 35B-A3B IQ3_S at 64K leaves about 3 GiB for the desktop on a 32 GB RTX Spark N1x. To try this preset, run `omarchy models use qwen4-35b-a3b-iq3s-llamacpp-cuda-arm64`.
 
@@ -118,6 +125,13 @@ stable loopback ports, beginning at 11435.
 Downloads share verified blobs. Each setup materializes an immutable
 `models/<recipe>/<fileset>` directory, always mounted read-only at `/models`.
 A new file set leaves the previous unit's files intact until activation succeeds.
+
+A runtime with a `prepare` table runs that command once per file set, image and command, after the download:
+in a container without network, GPU or capabilities, on a read-only root, with the file set read-only at `/models` and
+`models/<recipe>/<fileset>.<generation>.rank0` writable at `/prepared`. The setup checks the disk for `gib` first. The
+server then reads that folder read-only at `/prepared`. An update to the image or command prepares a new folder, and
+the old one goes once the new setup has started; `remove` deletes both. `prepare` must be safe to run again: a setup
+that was cancelled or is repeated runs it on the same folder.
 Only then is the current manifest replaced and obsolete file sets pruned.
 
 A first setup is listed before it has a manifest: its installing record
@@ -147,6 +161,12 @@ flag for a retry. Autostart cannot be enabled before that first checked start.
 models. Image models are set up, started and stopped like any other, but never become `last`,
 the agents' default or an overlay, pi provider or tailnet share.
 
+Each model unit sets `TimeoutStopSec=30s`. Without it the unit takes the user manager's default,
+which Omarchy lowers to 2s: less than a server needs to release its memory, so a stop would time
+out and be recorded as a failure. The stop is `podman rm`, which waits Podman's own stop timeout, 10s
+by default, between SIGTERM and SIGKILL, and 30s holds that and the container's removal. `refresh`
+and `start` add the timeout to units an older engine wrote, and leave alone one a unit already sets.
+
 A model that failed to start, or stopped on its own, keeps its reason as its `error` until its
 next start. `dismiss <recipe>` forgets it sooner, and resets the failed unit: the panel runs it
 once the model's logs have been opened, so an error that has been read leaves the model's line.
@@ -174,6 +194,8 @@ cleared even when interrupted. Load/stop observations and seconds per GiB remove
 predict subsequent progress bars. Image pulls report aggregate progress on one
 line per update.
 
+`remove --switch-voice-language <from> <to>` removes installed local Voice recipes for the old language. It keeps recipes that also support the new language and keeps English available when there is no installed replacement. It refuses to remove running, held or shared models. Only blobs from the removed manifests can be reclaimed. Remaining setups and the new language's recommended recipe keep their weights and runtime image, including when the new recipe has yet to be set up. The command reports the weight bytes reclaimed per recipe.
+
 ## Paired machines
 
 A DGX Spark cabled to another through their ConnectX-7 ports is a pair once
@@ -197,17 +219,27 @@ lets in, on each rail port the ranks use, only the other end's address (the rank
 rendezvous and NCCL sockets), ahead of Omarchy's SSH rate limit. `use` of a paired recipe:
 
 1. materializes the file set here, as for any recipe;
-2. runs the runtime's `prepare` command for rank 0 in a container without network,
-   the file set read-only at `/models`, writing `models/<recipe>/<fileset>.rank0`;
+2. starts the runtime's `prepare` command for rank 0 in a container without network,
+   the file set read-only at `/models`, writing `models/<recipe>/<fileset>.<generation>.rank0`,
+   and goes on with the peer meanwhile;
 3. copies the image to the peer (`podman save | podman load`, by image ID) unless it
-   has it, and the file set with rsync over the cable;
-4. runs `prepare` for rank 1 there into `<fileset>.rank1`, and drops older file sets.
+   has it, and the file set with rsync over the cable, the large files in eight streams;
+4. runs `prepare` for rank 1 there into `<fileset>.<generation>.rank1`, waits for rank 0's,
+   and drops older file sets once the new setup has started.
+
+Before that, an update that keeps its file set gives both new rank folders what the setup before it had at the runtime's
+`pair.keep` paths, as hard links, which take no disk. So each path must be safe to reuse:
+the image's `prepare` checks what it finds, or the server finds it by its content, and both replace files rather than
+write into them, since the setup before still reads the same ones until the new one has started.
 
 The head unit runs rank 0. Its `ExecStartPre` (`link-worker start`) reads the link as
 it is now (each side's netdev, address, RoCE devices and the RoCE v2 GID index of its
 IPv4 address), checks the peer's free memory, writes the unit's environment file and
 starts rank 1 on the peer as `omarchy-agent-local-model-<recipe>-rank1`; its
-`ExecStopPost` stops it. Start, stop and the panel treat the pair as one model.
+`ExecStopPost` stops it. A runtime whose ranks prove a
+key to each other names the variable that holds its path in `[pair] secret`: every start
+puts a new key in both machines' Podman secret stores, mounted at that path in each rank.
+Start, stop and the panel treat the pair as one model.
 Admission checks free memory on both machines. `remove` also removes the peer's
 container, files and, when no other paired recipe uses it, its image; while the peer
 can't be reached it fails before deleting anything, so it can run again, unless
@@ -347,3 +379,5 @@ for the long prompt. For an image model it times a warmup and three 1024×1024 i
 `/v1/images/generations` at the recipe's default steps, keeping the median, and the GPU memory
 at its peak. Measurements remain catalog evidence; the benchmark tool
 and prompt corpus do not need to be installed.
+
+Voice uses `--voice-fleurs` with a local parquet test split for end-of-utterance latency and recognition error. The benchmark uses CER for Japanese, Korean, Mandarin and Thai, and WER for the other locales. For a recipe that speaks, use `--voice-replies` and the pinned language classifier with `--voice-language-id-cache`. With both inputs, the benchmark also transcribes the complete rendered replies to measure round-trip error. Localized recommendations require the pinned recognition record, and spoken recipes also require complete-reply language ID and round-trip results. The original English and Danish spoken records use their earlier evidence. Use `listening_note` to record when the maintainer heard a default or that it is awaiting a listen. Round-trip error measures intelligibility through that recognizer.
