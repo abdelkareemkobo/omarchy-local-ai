@@ -2468,9 +2468,6 @@ def download(record, progress, cancel=None, *, credit=0, reserve_restart=None):
       if cancel and cancel.is_set():
         raise _Cancelled()
       offset = os.path.getsize(part) if os.path.exists(part) else 0
-      if offset > record["size"]:
-        reset_part()
-        offset = 0
       if offset == record["size"] and record["size"] > 0:
         source_ok = True
         break
