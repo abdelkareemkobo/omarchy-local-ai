@@ -174,7 +174,8 @@ the catalog alone, and reports the difference as its `update`: a new runtime ima
 an image that only moved to another name is no update), new weights pins, or a different server
 invocation. `update [recipe]` then sets the model, or every model with an update, up again with
 the context and GPU it has. That is `use`'s setup: unchanged files aren't fetched again, the old
-setup stays until the new one has started, and a failed update leaves the old one in place. A
+setup stays until the new one has started, and a failed update leaves the old one in place without
+keeping the next model from its update. A
 model that was stopped is stopped again afterwards, and the agents' default model stays the one
 last started. `update --detach` runs in the setup's transient unit, for the panel. `refresh`,
 which runs after a package update, sizes each update's download for the panel to show: the new

@@ -6211,6 +6211,12 @@ def cmd_update(argv):
         if default and _read(os.path.join(state_dir(), "last")) != default:
           write_atomic(os.path.join(state_dir(), "last"), default + "\n")
         status = status or code
+    except LocalError as error:
+      # One that can't be updated doesn't keep the others from theirs.
+      if args.recipe:
+        raise
+      say(f"Couldn't update {rid}: {error}")
+      status = 1
     finally:
       # Another update of the same model that took the marker over keeps it.
       if _read(updating_path(rid)) == marker.strip():
