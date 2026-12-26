@@ -22,8 +22,8 @@ The engine reads the catalog beside `agent_local.py`, following the installed en
 ## Catalog layout
 
 - `catalog.toml` — the catalog schema.
-- `best.toml` — ordered recommendations per hardware class: text recipes for the agents, and image models beside them.
-- `recipes/<id>.toml` — kind (text or image), runtime, pinned Hugging Face artifacts, measured context variants, memory peaks and sampling defaults.
+- `best.toml` — ordered recommendations per hardware class: text recipes for the agents, image, video, music and speech models, and a separate list of text recipes for Voice replies.
+- `recipes/<id>.toml` — kind (`text`, `image`, `video`, `music` or `voice`), runtime, pinned Hugging Face artifacts, measured context variants, memory peaks and sampling defaults.
 - `runtimes/<id>.toml` — image pinned by digest, the GPUs it works on (`gpus`), input mappings, health probe, post-start check (`api`) and allowlisted run options.
 - `reviews/` — license and behavior reviews for third-party image digests.
 - `measurements/` — speed and memory per chip, which `best.toml` recommends by.
@@ -39,10 +39,10 @@ The engine reads the catalog beside `agent_local.py`, following the installed en
 
 ## Build a runtime image
 
-A runtime whose image is built here has its Containerfile in `images/<image>/`: `llamacpp`, `llamacpp-inkling2`, `llamacpp-cuda-x86`, `gufo`, `sdcpp`, `sdcpp-cuda`, `sdcpp-cuda-x86`, `acestep`, `acestep-cuda`, `acestep-cuda-x86`, `stable-audio-3-vulkan`, `stable-audio-3-cuda`, `tensorfold`, `tensorfold-dsv41`, `tensorfold-glm53`, `tensorfold-nemotron-bolt`, `llamacpp-hy4`, `inkling2-exl3`, `tensorfold-inkling2` and `tensorfold-inkling2-small`. The base image and upstream commits are pinned in the Containerfile, but packages come from the distribution at build time, so a rebuild gives a new digest even with nothing changed. To update one, for example to a newer llama.cpp:
+A runtime whose image is built here has its Containerfile in `images/<image>/`: `llamacpp`, `llamacpp-inkling2`, `llamacpp-cuda`, `llamacpp-cuda-x86`, `basalt-cuda`, `gufo`, `gufo-ds41`, `sdcpp`, `sdcpp-cuda`, `sdcpp-cuda-x86`, `acestep`, `acestep-cuda`, `acestep-cuda-x86`, `stable-audio-3`, `stable-audio-3-vulkan`, `stable-audio-3-cuda`, `voice-lite`, `voice-danish-cpu`, `voice-cuda`, `voice-rocm`, `tensorfold`, `tensorfold-dsv41`, `tensorfold-dsv41-1x`, `tensorfold-glm53`, `tensorfold-nemotron-bolt`, `llamacpp-hy4`, `inkling2-exl3`, `tensorfold-inkling2`, `tensorfold-inkling2-small` and `basalt-cuda-x86`. The base image and upstream commits are pinned in the Containerfile, but packages come from the distribution at build time, so a rebuild gives a new digest even with nothing changed. To update one, for example to a newer llama.cpp:
 
-1. Change the pinned `COMMIT` and its `BUILD` tag, or the base digest, in `images/llamacpp/Containerfile`, in a pull request. CI builds every image a pull request changes, to check it.
-2. Merging it publishes the image: `.github/workflows/images.yml` pushes `ghcr.io/omacom/omarchy-local-ai/llamacpp:<version>-<run>` and puts the digest to pin in the run's summary. Run the workflow by hand, naming the image, to rebuild without a change, for the distribution's newer packages.
+1. Change the pinned `COMMIT` and its `BUILD` tag, or the base digest, in `images/llamacpp/Containerfile`, in a pull request. CI builds every image a pull request changes, to check it, reusing the build steps that didn't change. A new image also needs its runners and check in `.github/images.json`.
+2. Merging it publishes the image: `.github/workflows/images.yml` pushes `ghcr.io/omacom/omarchy-local-ai/llamacpp:<version>-<run>` and puts the digest to pin in the run's summary. Run the workflow by hand with `fresh` on, naming the image, to rebuild without a change, for the distribution's newer packages.
 3. Pin `ghcr.io/omacom/omarchy-local-ai/llamacpp@<digest>` as `image` in `runtimes/llamacpp.toml`.
 4. Review the new digest in `reviews/llamacpp-<first 12 hex of the digest>.toml`, rerunning the checks the last review lists (license, read-only root, no network, key, stop on SIGTERM), and point the runtime's `review` at it. Keep the old review: it records what was reviewed then.
 5. Set the image up with `./omarchy-local-ai use <recipe>` and rebench every recipe on that runtime with `./tools/bench`, since a measurement records the image it was measured on.
