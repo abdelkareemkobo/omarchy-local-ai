@@ -5447,10 +5447,9 @@ def cmd_list(argv):
     primary = profile["gpus"][0] if profile["gpus"] else None
   gpu = primary["family"] if primary else "no GPU"
   # Measured sizes, not the classes recommendations are looked up by, which round up.
-  total_gib = profile["ram_gib"] + sum(_uma_vram_gib(g) for g in profile["gpus"])
   mem_desc = (f"{primary['vram_gib']:.0f} GB VRAM, {profile['ram_gib']:.0f} GB RAM"
               if primary and not primary.get("unified") and primary.get("vram_class") is not None
-              else f"{total_gib:.0f} GB")
+              else f"{profile['ram_gib'] + _uma_vram_gib(primary):.0f} GB")
   paired = f" · linked to {profile['pair']['host']}" if profile.get("pair") else ""
   say(f"This machine: {gpu}, {mem_desc}, {profile['platform']}{paired}")
   for row in rows:
