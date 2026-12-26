@@ -37,11 +37,11 @@ license = "apache-2.0"
 files = ["Qwen4-35B-A3B-DFlash2-Q4_K_M.gguf"]
 draft = "Qwen4-35B-A3B-DFlash2-Q4_K_M.gguf"
 
-# Full 256K window with eight concurrent sessions (--sessions 8) and demand-mapped K/V,
-# so up to eight agents are batched together instead of queueing behind two.
-# Measured on a 192 GB Strix Halo: about 41 GiB at load in 11 s with two sessions, 43.6 GiB
-# with eight. On 128 GB+ machines Gufo sizes its RAM prompt cache automatically (up to
-# 32 GiB).
+# Full 256K window with eight concurrent sessions (--sessions 8) and demand-mapped K/V, so
+# eight agents run together instead of queueing behind two. On a 192 GB Strix Halo they take
+# about 3 GiB more than the 38 GiB two sessions load with, and answer eight 4K-token prompts
+# at 57 tok/s in all instead of 44. On 128 GB+ machines Gufo sizes its RAM prompt cache
+# automatically (up to 32 GiB).
 [[variant]]
 ctx = 262144
 peak_ram_gib = 76
