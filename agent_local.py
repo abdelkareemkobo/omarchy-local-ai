@@ -2618,9 +2618,6 @@ def download(record, progress, cancel=None, *, credit=0, reserve_restart=None):
       if cancel and cancel.is_set():
         raise _Cancelled()
       offset = os.path.getsize(part) if os.path.exists(part) else 0
-      if offset > record["size"]:
-        reset_part()
-        offset = 0
       if offset == record["size"] and record["size"] > 0:
         source_ok = True
         break
@@ -2653,7 +2650,9 @@ def download(record, progress, cancel=None, *, credit=0, reserve_restart=None):
             while chunk := response.read(2 * 2**20):
               if cancel and cancel.is_set():
                 raise _Cancelled()
-              if reserve_restart and handle.tell() + len(chunk) > record["size"]:
+              if handle.tell() + len(chunk) > record["size"]:
+                if not reserve_restart:
+                  reset_part()
                 raise OSError(f"Response exceeds the published size of {record['size']} bytes")
               restart_cost += len(chunk)
               handle.write(chunk)
@@ -2662,9 +2661,6 @@ def download(record, progress, cancel=None, *, credit=0, reserve_restart=None):
         got = os.path.getsize(part) if os.path.exists(part) else 0
         if got < record["size"]:
           raise OSError(f"Short read ({got} of {record['size']} bytes)")
-        if got > record["size"]:
-          reset_part()
-          raise OSError(f"Oversized read ({got} of {record['size']} bytes)")
         source_ok = True
         break
       except _Cancelled:
