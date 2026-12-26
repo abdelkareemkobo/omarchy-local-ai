@@ -121,10 +121,18 @@ and the rest of the model's host memory.
 
 A Qualcomm runtime such as HexEngine requests `devices = ["fastrpc"]`. The engine
 passes `/dev/fastrpc-cdsp` and `/dev/dma_heap/system` and mounts the machine's DSP
-firmware folder read-only at `/vendor/dsp`. The last YAML file in
-`/usr/share/qcom/conf.d` in name order that maps the device tree model under
-`machines` supplies `DSP_LIBRARY_PATH`. The path must resolve inside `/usr/share/qcom`
-and contain `cdsp/fastrpc_shell_unsigned_3` or `cdsp/fastrpc_shell_3`.
+firmware folder read-only at `/vendor/dsp`. The engine orders the `.yaml` and
+`.yml` files in `/usr/share/qcom/conf.d` by name and skips files it cannot decode.
+Under `machines`, the last `DSP_LIBRARY_PATH` for the device tree model wins.
+An empty value clears an earlier mapping. The folder must resolve inside
+`/usr/share/qcom` and contain `cdsp/fastrpc_shell_unsigned_3` because HexEngine
+opens an unsigned CDSP process.
+
+The HexEngine image sets `DSP_LIBRARY_PATH` to
+`/vendor/dsp/cdsp;/vendor/dsp`. FastRPC separates search paths with semicolons.
+If a firmware update moves the host folder, the next `start` updates the Quadlet
+mount and reloads systemd before starting the model.
+
 If the firmware is missing or the user cannot read both devices, `profile` reports
 the NPU with an `issue`. Its models stay unavailable and `use` and `start` report why.
 

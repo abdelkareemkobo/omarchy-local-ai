@@ -45,7 +45,7 @@ RUN mkdir /tmp/hexengine \
 # The host supplies the machine's DSP shell and libraries read-only at /vendor/dsp.
 ENV HEXENGINE_SKEL_DIR=/usr/local/share/hexengine \
     HEXENGINE_CDSPRPC=/usr/local/lib/libcdsprpc.so.1 \
-    DSP_LIBRARY_PATH=/vendor/dsp/cdsp:/vendor/dsp \
+    DSP_LIBRARY_PATH="/vendor/dsp/cdsp;/vendor/dsp" \
     XDG_CACHE_HOME=/tmp/hexengine-cache \
     HOME=/tmp
 LABEL org.opencontainers.image.source="https://github.com/omacom/omarchy-local-ai"

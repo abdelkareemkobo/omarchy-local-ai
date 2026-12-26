@@ -210,8 +210,8 @@ FASTRPC_NODE = "/dev/fastrpc-cdsp"
 DMA_HEAP_NODE = "/dev/dma_heap/system"
 # Firmware packages map each device tree model to its DSP folder in conf.d.
 QCOM_CONFIG_DIR = "/usr/share/qcom"
-# FastRPC looks for one of these shells under /vendor/dsp/cdsp in the container.
-FASTRPC_SHELLS = ("fastrpc_shell_unsigned_3", "fastrpc_shell_3")
+# HexEngine opens an unsigned CDSP process. FastRPC cannot use the signed shell for it.
+FASTRPC_SHELL = "fastrpc_shell_unsigned_3"
 SAFE_PATH_RE = re.compile(r"^/[A-Za-z0-9._/+-]+$")
 # Mesa lets its Intel driver address three quarters of RAM, and the kernel's ttm.pages_limit
 # (half of RAM unless raised) caps what the driver may map of it.
@@ -355,7 +355,7 @@ def _read(path, default=""):
   try:
     with open(path) as handle:
       return handle.read().strip()
-  except OSError:
+  except (OSError, UnicodeDecodeError):
     return default
 
 
@@ -645,8 +645,8 @@ def qualcomm_machines(text):
       key, value = pair
       if machine_indent is None or indent <= machine_indent:
         machine_indent, machine = indent, (key if not value else None)
-      elif machine is not None and key == "DSP_LIBRARY_PATH" and value:
-        machines.setdefault(machine, value)
+      elif machine is not None and key == "DSP_LIBRARY_PATH":
+        machines[machine] = value
   return machines
 
 
@@ -664,13 +664,14 @@ def qualcomm_dsp_dir(model, config_dir=QCOM_CONFIG_DIR):
     if not name.endswith((".yaml", ".yml")):
       continue
     value = qualcomm_machines(_read(os.path.join(conf, name))).get(model)
-    if value:
+    # An explicit empty path clears a mapping from an earlier file.
+    if value is not None:
       break
   if not value or os.path.isabs(value):
     return None
   folder = os.path.realpath(os.path.join(root, value))
   if (SAFE_PATH_RE.fullmatch(folder) and folder.startswith(root.rstrip("/") + "/")
-      and any(os.path.isfile(os.path.join(folder, "cdsp", shell)) for shell in FASTRPC_SHELLS)):
+      and os.path.isfile(os.path.join(folder, "cdsp", FASTRPC_SHELL))):
     return folder
   return None
 
@@ -3133,6 +3134,13 @@ def server_invocation(runtime, recipe, variant, roles, rid):
   return entrypoint, argv, env, skipped
 
 
+def dsp_volume(gpu):
+  dsp_dir = gpu.get("dsp_dir") or ""
+  if not SAFE_PATH_RE.fullmatch(dsp_dir):
+    raise LocalError("No DSP firmware folder for the NPU on this machine")
+  return f"Volume={dsp_dir}:/vendor/dsp:ro"
+
+
 def device_lines(runtime, gpu):
   lines = []
   for device in runtime.get("run", {}).get("devices", []):
@@ -3146,10 +3154,7 @@ def device_lines(runtime, gpu):
     elif device == "infiniband":
       lines.append("AddDevice=/dev/infiniband")
     elif device == "fastrpc":
-      dsp_dir = gpu.get("dsp_dir") or ""
-      if not SAFE_PATH_RE.fullmatch(dsp_dir):
-        raise LocalError("No DSP firmware folder for the NPU on this machine")
-      lines += [f"AddDevice={FASTRPC_NODE}", f"AddDevice={DMA_HEAP_NODE}", f"Volume={dsp_dir}:/vendor/dsp:ro"]
+      lines += [f"AddDevice={FASTRPC_NODE}", f"AddDevice={DMA_HEAP_NODE}", dsp_volume(gpu)]
   return lines
 
 
@@ -5272,7 +5277,7 @@ def start_unit(rid):
   return time.time() - started
 
 
-def require_idle_voice_unit(rid):
+def require_idle_unit(rid):
   if unit_props(rid, "ActiveState").get("ActiveState", "") not in ("", "inactive", "failed"):
     raise LocalError(f"{rid} already has a live unit")
 
@@ -5285,7 +5290,7 @@ def activate(manifest, recipe, runtime, gpu, key, catalog, profile, replace_runn
   was_running = unit_active(rid)
   container_text = render_container(rid, recipe, runtime, manifest["variant"], manifest["roles"], gpu, manifest["fileset"])
   if not replace_running:
-    require_idle_voice_unit(rid)
+    require_idle_unit(rid)
   elif was_running:
     say(f"Restarting {rid} with the new setup (its in-flight requests are interrupted)")
     write_status(catalog, profile, {rid: "deactivating"})
@@ -5297,7 +5302,7 @@ def activate(manifest, recipe, runtime, gpu, key, catalog, profile, replace_runn
     before_ram, before_gpu = check_headroom(manifest["variant"], gpu)
     before_peer = peer_free_gib(manifest)
     if not replace_running:
-      require_idle_voice_unit(rid)
+      require_idle_unit(rid)
     setting_up = True
     write_unit_files(rid, container_text)
     write_pair_setup(manifest)
@@ -5424,9 +5429,9 @@ def cmd_use(argv):
       if args.for_voice:
         if load_model(rid) is not None:
           return _start(argparse.Namespace(recipe=rid, voice_requested_ms=args.voice_requested_ms), catalog, profile)
-        require_idle_voice_unit(rid)
+        require_idle_unit(rid)
         variant, _ = admit_voice_variant(catalog.recipes[rid], variant, profile, gpu, args.ctx)
-        require_idle_voice_unit(rid)
+        require_idle_unit(rid)
         owner = (load_installing(rid) or {}).get("pid")
         if owner != os.getpid() and setup_process(owner):
           raise LocalError(f"{rid} is already being set up")
@@ -5600,7 +5605,7 @@ def _use_setup(rid, variant, args, catalog, profile, gpu, fresh, measured_load=N
       check_headroom(variant, gpu)
     except LocalError as error:
       if for_voice:
-        require_idle_voice_unit(rid)
+        require_idle_unit(rid)
       write_unit_files(rid, render_container(rid, recipe, runtime, variant, roles, gpu, fileset))
       write_pair_setup(manifest)
       clear_error(rid)
@@ -6547,6 +6552,7 @@ def _start(args, catalog, profile):
   requested_ms = voice_requested_ms if voice_requested_ms is not None else started * 1000
   write_status(catalog, profile, {rid: "activating"})
   evict_idle_weights(keep=[rid])
+  runtime = manifest.get("runtime") or {}
   variant = manifest["variant"]
   try:
     # Firmware or device access may have changed since setup.
@@ -6562,13 +6568,17 @@ def _start(args, catalog, profile):
       before_ram, before_gpu = check_headroom(variant, gpu)
     if manifest.get("image"):
       ensure_image(manifest["image"])
+    saved_unit = _read(quadlet_path(rid))
+    # A firmware update can move the DSP folder without changing the model's setup.
+    devices = runtime.get("run", {}).get("devices", [])
+    dsp_moved = "fastrpc" in devices and dsp_volume(gpu) not in saved_unit.splitlines()
     voice_setup = "# Running a Voice memory variant\n"
-    if variant != manifest["variant"] or _read(quadlet_path(rid)).startswith(voice_setup):
-      require_idle_voice_unit(rid)
-      container = render_container(rid, manifest["recipe"], manifest["runtime"], variant,
-                                   manifest["roles"], gpu, manifest["fileset"])
+    variant_changed = variant != manifest["variant"]
+    if variant_changed or saved_unit.startswith(voice_setup) or dsp_moved:
+      require_idle_unit(rid)
+      container = render_container(rid, manifest["recipe"], runtime, variant, manifest["roles"], gpu, manifest["fileset"])
       # Keep the live unit's variant for systemd restarts. The next text start restores the saved setup.
-      write_unit_files(rid, (voice_setup if variant != manifest["variant"] else "") + container)
+      write_unit_files(rid, (voice_setup if variant_changed else "") + container)
     write_pair_setup(dict(manifest, variant=variant))
   except LocalError as error:
     record_error(rid, error.short)
@@ -6603,13 +6613,13 @@ def _start(args, catalog, profile):
     # Timed from the same moment the panel's bar starts from, the click.
     write_atomic(load_seconds_path(rid), f"{time.time() - started:.1f}\n")
     # Still shown as starting while it warms up.
-    warm_up(rid, manifest["fileset"], ensure_key(), manifest.get("runtime") or {}, publish=lambda: write_status(catalog, profile))
+    warm_up(rid, manifest["fileset"], ensure_key(), runtime, publish=lambda: write_status(catalog, profile))
   write_status(catalog, profile)
   if result.returncode != 0:
     raise LocalError(f"{rid} didn't start: {result.stderr.strip()}\n{journal_tail(rid)}")
   if manifest.get("unchecked"):
     try:
-      post_start_checks(rid, ensure_key(), manifest.get("runtime"))
+      post_start_checks(rid, ensure_key(), runtime)
     except LocalError as error:
       stop_unit(rid)
       record_error(rid, error.short)
