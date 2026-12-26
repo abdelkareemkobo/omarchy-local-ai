@@ -5513,9 +5513,10 @@ def cmd_list(argv):
   except LocalError:
     primary = profile["gpus"][0] if profile["gpus"] else None
   gpu = primary["family"] if primary else "no GPU"
-  mem_desc = (f"{primary['vram_class']} GB VRAM, {profile['ram_class']} GB RAM"
+  # Measured sizes, not the classes recommendations are looked up by, which round up.
+  mem_desc = (f"{primary['vram_gib']:.0f} GB VRAM, {profile['ram_gib']:.0f} GB RAM"
               if primary and not primary.get("unified") and primary.get("vram_class") is not None
-              else f"{profile['ram_class']} GB")
+              else f"{profile['ram_gib'] + _uma_vram_gib(primary):.0f} GB")
   paired = f" · linked to {profile['pair']['host']}" if profile.get("pair") else ""
   say(f"This machine: {gpu}, {mem_desc}, {profile['platform']}{paired}")
   for row in rows:
