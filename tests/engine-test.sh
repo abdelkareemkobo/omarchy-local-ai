@@ -920,6 +920,14 @@ check("CUDA runtimes stay off drivers too old to load their kernels",
       and a.runtime_supports(driver_rt, dict(rtx3090_580, driver_version="620.70.06"))
       and a.runtime_supports(driver_rt, dict(rtx3090_580, driver_version=""))
       and a.runtime_supports(dict(runtime, gpus=["nvidia-discrete"]), rtx3090_580), str(rtx3090_580))
+older_driver_rt = dict(driver_rt, nvidia_driver=580)
+check("a runtime that works on an older driver sets its own minimum",
+      a.runtime_supports(older_driver_rt, rtx3090_580)
+      and not a.runtime_supports(older_driver_rt, dict(rtx3090_580, driver_version="575.64.05")))
+check("validate_runtime checks nvidia_driver's format and requires cdi-nvidia",
+      not a.validate_runtime("cuda-x86", older_driver_rt)
+      and any("nvidia_driver" in e for e in a.validate_runtime("cuda-x86", dict(driver_rt, nvidia_driver="580")))
+      and any("nvidia_driver" in e for e in a.validate_runtime("test", dict(runtime, nvidia_driver=580))))
 driver_reason = a.compatibility(SimpleNamespace(recipes={"model": dict(recipe, runtime="cuda-x86")}, runtimes={"cuda-x86": driver_rt}),
                                 "model", profile, rtx3090_580)
 check("a recipe whose runtime needs a newer driver says so",
@@ -2272,6 +2280,21 @@ for was_running, stops in ((False, 1), (True, 0)):
   check("an update leaves the agents' default model alone", last.read_text() == "other\n")
   check("a model loading its update says it is updating", set_up.loading["updating"] is True and set_up.loading["unit"] == "activating", str(set_up.loading))
 last.unlink()
+# One that can't be updated doesn't keep the next from its update.
+def set_up_or_fail(argv):
+  if argv[0] == "broken":
+    raise a.LocalError("Not enough memory")
+  return 0
+with patch.object(a, "machine_profile", return_value=profile), patch.object(a, "write_status"), patch.object(a, "known_models", return_value=["broken", "current"]), \
+     patch.object(a, "load_model", side_effect=lambda rid: dict(manifest, recipe_id=rid)), patch.object(a, "pending_update", return_value={"image": True}), patch.object(a, "unit_active", return_value=True), \
+     patch.object(a, "cmd_use", side_effect=set_up_or_fail) as use:
+  try:
+    status = a.cmd_update([])
+  except a.LocalError as error:
+    status = str(error)
+  check("updating every model goes on after one fails, and fails at the end", status == 1 and [c.args[0][0] for c in use.call_args_list] == ["broken", "current"], repr(status))
+  check("a failed update stops showing as updating", not Path(a.updating_path("broken")).exists() and a.load_installing("broken") is None)
+  raises("updating one model gives its own error", lambda: a.cmd_update(["broken"]), "Not enough memory")
 with patch.object(a, "known_models", return_value=["current", "survivor"]), patch.object(a, "write_unit_files"), patch.object(a.subprocess, "run") as rmi:
   a._remove_files("current")
   check("removal retains an image used by a surviving current manifest", not rmi.called)

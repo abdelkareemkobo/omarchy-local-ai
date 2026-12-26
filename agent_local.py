@@ -1154,6 +1154,11 @@ def validate_runtime(rid, runtime, root=None):
       errors.append(f"{where}.compute_caps: must be a non-empty list of compute capabilities like '8.6' or '12.0+'")
     elif "cdi-nvidia" not in devices:
       errors.append(f"{where}.compute_caps: only applies to NVIDIA runtimes using cdi-nvidia")
+  if "nvidia_driver" in runtime:
+    if type(runtime["nvidia_driver"]) is not int or runtime["nvidia_driver"] < 1:
+      errors.append(f"{where}.nvidia_driver: must be a driver's major version, such as 580")
+    elif "cdi-nvidia" not in devices:
+      errors.append(f"{where}.nvidia_driver: only applies to NVIDIA runtimes using cdi-nvidia")
   if "arch" in runtime and runtime["arch"] not in ("x86_64", "aarch64"):
     errors.append(f"{where}.arch: must be x86_64 or aarch64")
   port = runtime.get("port")
@@ -1834,8 +1839,9 @@ def compute_cap_supported(runtime, gpu):
   return False
 
 
-# Every CUDA image is built with CUDA 13.4, whose compressed fatbins an older driver can't read: on the 580
+# Most CUDA images are built with CUDA 13.4, whose compressed fatbins an older driver can't read: on the 580
 # driver (CUDA 13.0) they fail to load with "no kernel image is available for execution on the device".
+# A runtime known to work on an older driver says so in `nvidia_driver`.
 NVIDIA_DRIVER_FLOOR = 615
 
 
@@ -1845,7 +1851,7 @@ def driver_supported(runtime, gpu):
   if "cdi-nvidia" not in (runtime.get("run") or {}).get("devices", []):
     return True
   major = str(gpu.get("driver_version") or "").split(".")[0]
-  return not major.isdigit() or int(major) >= NVIDIA_DRIVER_FLOOR
+  return not major.isdigit() or int(major) >= runtime.get("nvidia_driver", NVIDIA_DRIVER_FLOOR)
 
 
 def runtime_supports(runtime, gpu):
@@ -1946,7 +1952,7 @@ def compatibility(catalog, rid, profile, gpu, ctx=None):
   # Whether it works here and whether it fits: measurements decide only what best.toml recommends.
   if not runtime_supports(runtime, gpu):
     if not driver_supported(runtime, gpu):
-      return None, (f"runtime {recipe.get('runtime')} needs NVIDIA driver {NVIDIA_DRIVER_FLOOR} or newer, "
+      return None, (f"runtime {recipe.get('runtime')} needs NVIDIA driver {runtime.get('nvidia_driver', NVIDIA_DRIVER_FLOOR)} or newer, "
                     f"this machine has {gpu['driver_version']}")
     return None, f"runtime {recipe.get('runtime')} can't run on {gpu['family']}"
   return pick_variant(recipe, profile, gpu, ctx)
@@ -2618,9 +2624,6 @@ def download(record, progress, cancel=None, *, credit=0, reserve_restart=None):
       if cancel and cancel.is_set():
         raise _Cancelled()
       offset = os.path.getsize(part) if os.path.exists(part) else 0
-      if offset > record["size"]:
-        reset_part()
-        offset = 0
       if offset == record["size"] and record["size"] > 0:
         source_ok = True
         break
@@ -2653,7 +2656,9 @@ def download(record, progress, cancel=None, *, credit=0, reserve_restart=None):
             while chunk := response.read(2 * 2**20):
               if cancel and cancel.is_set():
                 raise _Cancelled()
-              if reserve_restart and handle.tell() + len(chunk) > record["size"]:
+              if handle.tell() + len(chunk) > record["size"]:
+                if not reserve_restart:
+                  reset_part()
                 raise OSError(f"Response exceeds the published size of {record['size']} bytes")
               restart_cost += len(chunk)
               handle.write(chunk)
@@ -2662,9 +2667,6 @@ def download(record, progress, cancel=None, *, credit=0, reserve_restart=None):
         got = os.path.getsize(part) if os.path.exists(part) else 0
         if got < record["size"]:
           raise OSError(f"Short read ({got} of {record['size']} bytes)")
-        if got > record["size"]:
-          reset_part()
-          raise OSError(f"Oversized read ({got} of {record['size']} bytes)")
         source_ok = True
         break
       except _Cancelled:
@@ -5517,9 +5519,10 @@ def cmd_list(argv):
   except LocalError:
     primary = profile["gpus"][0] if profile["gpus"] else None
   gpu = primary["family"] if primary else "no GPU"
-  mem_desc = (f"{primary['vram_class']} GB VRAM, {profile['ram_class']} GB RAM"
+  # Measured sizes, not the classes recommendations are looked up by, which round up.
+  mem_desc = (f"{primary['vram_gib']:.0f} GB VRAM, {profile['ram_gib']:.0f} GB RAM"
               if primary and not primary.get("unified") and primary.get("vram_class") is not None
-              else f"{profile['ram_class']} GB")
+              else f"{profile['ram_gib'] + _uma_vram_gib(primary):.0f} GB")
   paired = f" · linked to {profile['pair']['host']}" if profile.get("pair") else ""
   say(f"This machine: {gpu}, {mem_desc}, {profile['platform']}{paired}")
   for row in rows:
@@ -6211,6 +6214,12 @@ def cmd_update(argv):
         if default and _read(os.path.join(state_dir(), "last")) != default:
           write_atomic(os.path.join(state_dir(), "last"), default + "\n")
         status = status or code
+    except LocalError as error:
+      # One that can't be updated doesn't keep the others from theirs.
+      if args.recipe:
+        raise
+      say(f"Couldn't update {rid}: {error}")
+      status = 1
     finally:
       # Another update of the same model that took the marker over keeps it.
       if _read(updating_path(rid)) == marker.strip():
