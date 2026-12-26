@@ -51,6 +51,12 @@ ctx = 262144
 peak_ram_gib = 29
 peak_gpu_gib = 28
 
+# On a discrete card the weights sit in its VRAM, not RAM.
+[[variant]]
+ctx = 262144
+peak_ram_gib = 4
+peak_gpu_gib = 28
+
 # For 32 GB: measured on a 32 GB XPS 16 (Arc B390) and 32 GB TUXEDO (Strix Point) running the
 # Omarchy desktop with a 38K-token prompt: 19.6-20.1 GiB at load (6.8 GiB min available on the XPS)
 # with default F16 KV cache and DFlash2 at 131K context, within a 32 GB laptop's ~22.5 GiB budget.
@@ -59,6 +65,13 @@ peak_gpu_gib = 28
 [[variant]]
 ctx = 131072
 peak_ram_gib = 22
+peak_gpu_gib = 21
+args = ["--cache-ram", "0", "--ctx-checkpoints", "8"]
+
+# On a discrete card the weights sit in its VRAM, not RAM.
+[[variant]]
+ctx = 131072
+peak_ram_gib = 4
 peak_gpu_gib = 21
 args = ["--cache-ram", "0", "--ctx-checkpoints", "8"]
 
